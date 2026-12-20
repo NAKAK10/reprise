@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 @Observable final class CallNamePrompts {
@@ -11,6 +12,7 @@ import SwiftUI
     func ask(title: String) async -> String? {
         await withCheckedContinuation { answer in
             pending.append((title, answer))
+            log.notice("Call naming prompt queued for default title \(title, privacy: .public)")
             showNext()
         }
     }
@@ -19,19 +21,28 @@ import SwiftUI
         let queued = pending
         pending.removeAll()
         panel?.close()
-        for prompt in queued { prompt.answer.resume(returning: nil) }
+        for prompt in queued {
+            log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
+            prompt.answer.resume(returning: nil)
+        }
     }
 
     private func showNext() {
         guard panel == nil, !pending.isEmpty else { return }
         let prompt = pending.removeFirst()
         let next = CallNamePanel(title: prompt.title) { [weak self] title in
+            if let title, !title.isEmpty, title != prompt.title {
+                log.notice("Call naming prompt resolved: entered title \(title, privacy: .public) for default \(prompt.title, privacy: .public)")
+            } else {
+                log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
+            }
             prompt.answer.resume(returning: title)
             self?.panel = nil
             self?.showNext()
         }
         panel = next
         next.present()
+        log.notice("Call naming prompt shown with default title \(prompt.title, privacy: .public)")
     }
 }
 

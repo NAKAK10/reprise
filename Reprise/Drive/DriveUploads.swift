@@ -89,6 +89,7 @@ struct DriveUploadState: Codable {
             state = disk
             queueLoaded = true
             queueError = nil
+            log.notice("Google Drive queue loaded from \(self.url.path, privacy: .public): \(disk.pending.count) pending")
         } catch {
             reportQueueError(error)
         }
@@ -98,6 +99,7 @@ struct DriveUploadState: Codable {
         guard !connected, !connecting else { return }
         let client = DriveClient(id: clientID.trimmingCharacters(in: .whitespacesAndNewlines),
                                  secret: secret.trimmingCharacters(in: .whitespacesAndNewlines))
+        log.notice("Google Drive connect started with client ID prefix \(String(client.id.prefix(12)), privacy: .public)")
         authorization = Task {
             defer { authorization = nil }
             connectionError = nil
@@ -112,9 +114,15 @@ struct DriveUploadState: Codable {
                     UserDefaults.standard.set(client.id, forKey: DriveSettings.clientIDKey)
                     refreshToken = token
                 }
+                log.notice("Google Drive connected")
                 retryPending()
             } catch {
-                if !Task.isCancelled { connectionError = error.localizedDescription }
+                if Task.isCancelled {
+                    log.notice("Google Drive connect cancelled")
+                } else {
+                    connectionError = error.localizedDescription
+                    log.error("Google Drive connect failed: \(DriveHTTPError.logMessage(for: error), privacy: .public)")
+                }
             }
         }
     }
@@ -124,11 +132,14 @@ struct DriveUploadState: Codable {
     func disconnect() {
         connectionError = nil
         guard Keychain.write(nil, account: DriveSettings.tokenAccount, service: DriveSettings.keychainService) else {
-            connectionError = String(localized: "Couldn’t remove Google Drive access from Keychain.")
+            let message = String(localized: "Couldn’t remove Google Drive access from Keychain.")
+            connectionError = message
+            log.error("Google Drive disconnect failed: \(message, privacy: .public)")
             return
         }
         refreshToken = nil
         worker?.cancel()
+        log.notice("Google Drive disconnected")
     }
 
     func enqueue(_ recording: Recording, in folder: URL) {
@@ -136,7 +147,11 @@ struct DriveUploadState: Codable {
         let job = DriveUploadJob(path: folder.standardizedFileURL.path,
                                  remoteName: DriveAPI.callFolderName(title: recording.title, date: recording.startedAt))
         // Keep the job in memory if the disk write fails. No requests start until it is persisted.
+        let pendingCount = state.pending.count
         state.enqueue(job)
+        if state.pending.count > pendingCount {
+            log.notice("Google Drive job enqueued: \(job.path, privacy: .public) as \(job.remoteName, privacy: .public)")
+        }
         retryPending()
     }
 
@@ -161,6 +176,7 @@ struct DriveUploadState: Codable {
         guard let refreshToken, !state.pending.isEmpty else { return }
         let client = DriveClient(id: UserDefaults.standard.string(forKey: DriveSettings.clientIDKey) ?? "",
                                  secret: DriveSettings.clientSecret)
+        log.notice("Google Drive queue retry started: \(self.pendingCount) pending")
         worker = Task(priority: .background) {
             defer {
                 worker = nil
@@ -183,13 +199,13 @@ struct DriveUploadState: Codable {
                     updated.lastResult = String(localized: "Uploaded \(job.remoteName)")
                     try updated.save(to: url)
                     state = updated
-                    log.notice("Google Drive upload completed for \(job.path, privacy: .private)")
+                    log.notice("Google Drive upload completed for \(job.path, privacy: .public) as \(job.remoteName, privacy: .public)")
                 } catch {
                     guard !Task.isCancelled else { return }
                     let message = error.localizedDescription
                     state.lastResult = String(localized: "Upload failed: \(message)")
                     do { try state.save(to: url) } catch { reportQueueError(error) }
-                    log.error("Google Drive upload failed: \(message, privacy: .private)")
+                    log.error("Google Drive upload failed for \(job.path, privacy: .public) as \(job.remoteName, privacy: .public): \(DriveHTTPError.logMessage(for: error), privacy: .public)")
                     if let error = error as? DriveHTTPError, error.status == 401 || error.reason == "invalid_grant" { return }
                 }
             }
@@ -205,6 +221,7 @@ struct DriveUploadState: Codable {
                 try Task.checkCancellation()
                 let retryable = (error as? DriveHTTPError)?.canRetry ?? (error is URLError)
                 guard retryable else { throw error }
+                log.notice("Google Drive upload retry in \(delay)s for \(job.path, privacy: .public) as \(job.remoteName, privacy: .public): \(DriveHTTPError.logMessage(for: error), privacy: .public)")
                 try await Task.sleep(for: .seconds(delay))
             }
         }
@@ -231,6 +248,6 @@ struct DriveUploadState: Codable {
     private func reportQueueError(_ error: any Error) {
         let message = error.localizedDescription
         queueError = String(localized: "Couldn’t save or read the upload queue: \(message)")
-        log.error("Google Drive queue error: \(message, privacy: .private)")
+        log.error("Google Drive queue error at \(self.url.path, privacy: .public): \(message, privacy: .public)")
     }
 }

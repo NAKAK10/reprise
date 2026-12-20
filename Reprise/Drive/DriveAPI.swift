@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 
 nonisolated struct DriveHTTPError: LocalizedError {
     let status: Int
@@ -14,6 +15,19 @@ nonisolated struct DriveHTTPError: LocalizedError {
     var canRetry: Bool {
         status == 408 || status == 429 || status >= 500
             || reason == "rateLimitExceeded" || reason == "userRateLimitExceeded"
+    }
+
+    static func logMessage(for error: any Error) -> String {
+        guard let http = error as? Self else { return error.localizedDescription }
+        // Public logs may include known Google error identifiers, but no arbitrary response text.
+        switch http.reason {
+        case "invalid_grant", "invalid_client", "invalid_request", "unauthorized_client", "unsupported_grant_type",
+             "invalid_scope", "access_denied", "authError", "forbidden", "notFound", "insufficientPermissions",
+             "rateLimitExceeded", "userRateLimitExceeded", "storageQuotaExceeded", "backendError":
+            return http.localizedDescription
+        default:
+            return Self(status: http.status).localizedDescription
+        }
     }
 }
 
@@ -54,10 +68,12 @@ final class DriveAPI {
         let folder = URL(filePath: job.path, directoryHint: .isDirectory)
         let files = try await Self.localFiles(folder, includeScreen: includeScreen)
         guard !files.isEmpty else { throw Failure("The call’s local files are missing.") }
+        let components = Self.pathComponents(path)
         var parent = "root"
-        for name in Self.pathComponents(path) {
+        for name in components {
             parent = try await remoteFolder(named: name, parent: parent, state: state)
         }
+        log.notice("Google Drive base folder resolved: \(components.last ?? "My Drive", privacy: .public) (\(parent, privacy: .public))")
         // Two calls can start in the same minute with the same title. Keep their files in separate folders.
         let marker = SHA256.hash(data: Data(job.path.utf8)).map { String(format: "%02x", $0) }.joined()
         let call = try await remoteFolder(named: job.remoteName, parent: parent, marker: marker, state: state)
@@ -65,6 +81,7 @@ final class DriveAPI {
             let name = file.lastPathComponent
             let key = DriveUploadState.RemoteItem(parent: call, name: name, kind: mime)
             if try await find(name, parent: call, isFolder: false).isEmpty {
+                log.notice("Google Drive file upload started: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
                 let id = try await reservedID(for: key, state: state)
                 let metadata = Metadata(id: id, name: name, parents: [call], mimeType: mime, appProperties: nil)
                 var request = try createRequest(Self.uploads, metadata: metadata, query: [.init(name: "uploadType", value: "resumable")])
@@ -81,9 +98,13 @@ final class DriveAPI {
                     put.setValue(mime, forHTTPHeaderField: "Content-Type")
                     put.setValue(String(length), forHTTPHeaderField: "Content-Length")
                     _ = try await send(put, file: file)
+                    log.notice("Google Drive file upload completed: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
                 } catch let error as DriveHTTPError where error.status == 409 {
                     try await confirmCreated(id, name: name, parent: call)
+                    log.notice("Google Drive file upload skipped existing file: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
                 }
+            } else {
+                log.notice("Google Drive file upload skipped existing file: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
             }
         }
         return call
@@ -116,6 +137,9 @@ final class DriveAPI {
             if let existing = matches.first(where: { marker == nil || $0.appProperties?["repriseCall"] == marker })
                 ?? matches.first(where: { $0.appProperties?["repriseCall"] == nil }) {
                 try state.releaseReservation(for: key)
+                if marker != nil {
+                    log.notice("Google Drive call folder found: \(name, privacy: .public) (\(existing.id, privacy: .public))")
+                }
                 return existing.id
             }
             if !matches.isEmpty {
@@ -127,12 +151,18 @@ final class DriveAPI {
                                     appProperties: marker.map { ["repriseCall": $0] })
             do {
                 _ = try await send(createRequest(Self.files, metadata: metadata, query: []))
+                if marker != nil {
+                    log.notice("Google Drive call folder created: \(name, privacy: .public) (\(id, privacy: .public))")
+                }
             } catch let error as DriveHTTPError where error.status == 409 {
                 let existing = try await confirmCreated(id, name: name, parent: parent)
                 if let marker, existing.appProperties?["repriseCall"] != marker {
                     try state.releaseReservation(for: key)
                     index += 1
                     continue
+                }
+                if marker != nil {
+                    log.notice("Google Drive call folder found: \(name, privacy: .public) (\(id, privacy: .public))")
                 }
             }
             return id

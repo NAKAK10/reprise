@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Network
+import OSLog
 import Security
 
 nonisolated struct DriveClient: Sendable {
@@ -53,17 +54,11 @@ nonisolated enum DriveOAuth {
                     throw Failure("Couldn’t open the browser for Google Drive authorization.")
                 }
             case .answer(let code, let connection):
+                log.notice("Google Drive browser callback received")
                 timeout.cancel()
                 do {
                     guard let code else { throw Failure("Google Drive access was declined.") }
-                    let tokens = try await token(client, fields: [
-                        ("grant_type", "authorization_code"), ("redirect_uri", redirect),
-                        ("code", code), ("code_verifier", verifier),
-                    ])
-                    try Task.checkCancellation()
-                    guard let refresh = tokens.refreshToken, !refresh.isEmpty else {
-                        throw Failure("Google didn’t provide a refresh token. Connect Google Drive again.")
-                    }
+                    let refresh = try await exchangeCode(client, code: code, redirect: redirect, verifier: verifier)
                     try save(refresh)
                 } catch {
                     await DriveCallback.reply(to: connection, status: "400 Bad Request",
@@ -75,6 +70,26 @@ nonisolated enum DriveOAuth {
             }
         }
         throw CancellationError()
+    }
+
+    private static func exchangeCode(_ client: DriveClient, code: String, redirect: String, verifier: String) async throws -> String {
+        do {
+            let tokens = try await token(client, fields: [
+                ("grant_type", "authorization_code"), ("redirect_uri", redirect),
+                ("code", code), ("code_verifier", verifier),
+            ])
+            try Task.checkCancellation()
+            guard let refresh = tokens.refreshToken, !refresh.isEmpty else {
+                throw Failure("Google didn’t provide a refresh token. Connect Google Drive again.")
+            }
+            log.notice("Google Drive token exchange succeeded")
+            return refresh
+        } catch {
+            if !Task.isCancelled {
+                log.error("Google Drive token exchange failed: \(DriveHTTPError.logMessage(for: error), privacy: .public)")
+            }
+            throw error
+        }
     }
 
     static func refresh(_ client: DriveClient, token: String) async throws -> String {
