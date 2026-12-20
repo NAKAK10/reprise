@@ -400,21 +400,29 @@ enum IslandState: Equatable {
         recording.duration = ended.timeIntervalSince(recording.startedAt)
         recording.movieStart = recording.movieStart ?? Self.movieStart(in: session)
         recording = await store.finalize(recording)
-        saving.remove(recording.id) // with the save, so the library opens it as done, with its player
+        let decision = shouldAskForName
+            ? await names.ask(title: recording.title, recordingID: recording.id)
+            : .save(nil)
+        saving.remove(recording.id)
+        switch decision {
+        case .discard:
+            discardSaved(recording)
+            return
+        case .save(let title?):
+            if !title.isEmpty { rename(recording, to: title) }
+        case .save(nil): break
+        }
         store.trashOldScreens()
+        guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
         log.notice("Recording saved: \(recording.id, privacy: .public), \(Int(recording.duration))s")
         DebugLog.shared.write("recording", "Recording saved: \(recording.id), \(recording.duration)s")
-        switch island {
-        case .prompt: break // the next call's prompt still waits for an answer
-        default: show(.saved(recording), for: .seconds(5))
+        if self.session == nil {
+            switch island {
+            case .prompt: break // the next call's prompt still waits for an answer
+            default: show(.saved(named), for: .seconds(5))
+            }
         }
         DriveUploads.shared.retryPending()
-        if shouldAskForName,
-                  let title = await names.ask(title: recording.title, recordingID: recording.id), !title.isEmpty {
-            rename(recording, to: title)
-        }
-        guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
-        if case .saved(let shown) = island, shown.id == named.id { island = .saved(named) }
         let folder = named.folder
         let afterTranscription: (Recording) -> Void = { _ in
             Task {
@@ -429,6 +437,19 @@ enum IslandState: Equatable {
                 afterTranscription(named)
             }
         }
+    }
+
+    private func discardSaved(_ recording: Recording) {
+        store.discard(recording)
+        switch island {
+        case .saved(let shown) where shown.id == recording.id: show(.hidden)
+        case .recording where session == nil && saving.isEmpty: show(.hidden)
+        default: break
+        }
+        guard !store.recordings.contains(where: { $0.id == recording.id }) else { return }
+        if selection == recording.id { selection = nil }
+        log.notice("Recording discarded: \(recording.id, privacy: .public)")
+        DebugLog.shared.write("recording", "Recording discarded: \(recording.id)")
     }
 
     private var shouldAskForName: Bool {

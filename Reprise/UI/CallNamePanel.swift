@@ -1,15 +1,20 @@
 import OSLog
 import SwiftUI
 
+enum CallNameDecision: Equatable {
+    case save(String?)
+    case discard
+}
+
 @Observable final class CallNamePrompts {
     static let key = "askNameAfterCall"
 
-    private var pending: [(title: String, recordingID: Recording.ID, answer: CheckedContinuation<String?, Never>)] = []
+    private var pending: [(title: String, recordingID: Recording.ID, answer: CheckedContinuation<CallNameDecision, Never>)] = []
     private var panel: CallNamePanel?
 
     var isPending: Bool { panel != nil || !pending.isEmpty }
 
-    func ask(title: String, recordingID: Recording.ID) async -> String? {
+    func ask(title: String, recordingID: Recording.ID) async -> CallNameDecision {
         await withCheckedContinuation { answer in
             pending.append((title, recordingID, answer))
             log.notice("Call naming prompt queued for default title \(title, privacy: .public)")
@@ -25,22 +30,26 @@ import SwiftUI
         for prompt in queued {
             log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
             DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): kept default title")
-            prompt.answer.resume(returning: nil)
+            prompt.answer.resume(returning: .save(nil))
         }
     }
 
     private func showNext() {
         guard panel == nil, !pending.isEmpty else { return }
         let prompt = pending.removeFirst()
-        let next = CallNamePanel(title: prompt.title) { [weak self] title in
-            if let title, !title.isEmpty, title != prompt.title {
+        let next = CallNamePanel(title: prompt.title) { [weak self] decision in
+            switch decision {
+            case .discard:
+                log.notice("Call naming prompt resolved for \(prompt.recordingID, privacy: .public): discarded")
+                DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): discarded")
+            case .save(let title?) where !title.isEmpty && title != prompt.title:
                 log.notice("Call naming prompt resolved: entered title \(title, privacy: .public) for default \(prompt.title, privacy: .public)")
                 DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): renamed")
-            } else {
+            case .save:
                 log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
                 DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): kept default title")
             }
-            prompt.answer.resume(returning: title)
+            prompt.answer.resume(returning: decision)
             self?.panel = nil
             self?.showNext()
         }
@@ -52,9 +61,9 @@ import SwiftUI
 }
 
 private final class CallNamePanel: NSPanel, NSWindowDelegate {
-    private var answer: ((String?) -> Void)?
+    private var answer: ((CallNameDecision) -> Void)?
 
-    init(title: String, answer: @escaping (String?) -> Void) {
+    init(title: String, answer: @escaping (CallNameDecision) -> Void) {
         self.answer = answer
         super.init(contentRect: .zero, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
@@ -63,11 +72,11 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         sharingType = .none
-        self.title = String(localized: "Name this call")
+        self.title = String(localized: "Save this call?")
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
-        contentView = NSHostingView(rootView: CallNameView(title: title) { [weak self] title in
-            self?.finish(with: title)
+        contentView = NSHostingView(rootView: CallNameView(title: title) { [weak self] decision in
+            self?.finish(with: decision)
         })
         delegate = self
     }
@@ -90,39 +99,55 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         let complete = answer
         answer = nil
-        complete?(nil)
+        complete?(.save(nil))
     }
 
     override func cancelOperation(_ sender: Any?) { close() }
 
-    private func finish(with title: String) {
+    private func finish(with decision: CallNameDecision) {
         let complete = answer
         answer = nil
         close()
-        complete?(title.trimmingCharacters(in: .whitespacesAndNewlines))
+        complete?(decision)
     }
 }
 
 private struct CallNameView: View {
-    let title: String
-    let submit: (String) -> Void
+    @State private var title: String
+    let submit: (CallNameDecision) -> Void
+
+    init(title: String, submit: @escaping (CallNameDecision) -> Void) {
+        _title = State(initialValue: title)
+        self.submit = submit
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Name this call").font(.headline)
-            CallNameField(title: title, submit: submit)
-            Text("Enter to save · Esc to keep the default")
+            Text("Save this call?").font(.headline)
+            CallNameField(title: $title, submit: save)
+            Text("Enter to save · Esc to save with the default title")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Don't Save") { submit(.discard) }
+                Button("Save") { save(title) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
         }
         .padding(16)
         .frame(width: 320)
+    }
+
+    private func save(_ title: String) {
+        submit(.save(title.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 }
 
 /// AppKit's field editor selects the current title as soon as the panel becomes key.
 private struct CallNameField: NSViewRepresentable {
-    let title: String
+    @Binding var title: String
     let submit: (String) -> Void
 
     func makeNSView(context: Context) -> Field {
@@ -134,7 +159,7 @@ private struct CallNameField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(submit: submit) }
+    func makeCoordinator() -> Coordinator { Coordinator(title: $title, submit: submit) }
 
     final class Field: NSTextField {
         override func viewDidMoveToWindow() {
@@ -145,9 +170,18 @@ private struct CallNameField: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
+        @Binding var title: String
         let submit: (String) -> Void
 
-        init(submit: @escaping (String) -> Void) { self.submit = submit }
+        init(title: Binding<String>, submit: @escaping (String) -> Void) {
+            _title = title
+            self.submit = submit
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            title = field.currentEditor()?.string ?? field.stringValue
+        }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             switch commandSelector {

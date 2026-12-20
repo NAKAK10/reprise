@@ -156,16 +156,20 @@ enum CalendarEvents {
     /// The calls Spotlight has, so a launch indexes only what changed while Reprise wasn't running.
     /// A new number indexes the whole library again, for a change in what's indexed.
     private static let indexedKey = "spotlightIndexed.1"
+    @ObservationIgnored private var spotlightWork: Task<Void, Never>?
 
     /// Indexes the calls Spotlight doesn't have yet, and removes those gone from the library.
     private func updateSpotlight() {
         guard Self.indexesSpotlight else { return }
-        let indexed = Set(UserDefaults.standard.stringArray(forKey: Self.indexedKey) ?? [])
-        let new = recordings.filter { !indexed.contains($0.id) }
-        let gone = indexed.subtracting(recordings.map(\.id))
-        guard !new.isEmpty || !gone.isEmpty else { return }
-        let ids = recordings.map(\.id), entities = new.map(entity)
-        Task {
+        spotlightWork = Task { [previous = spotlightWork] in
+            // A discard can follow an index request before Spotlight has finished adding the call.
+            await previous?.value
+            let indexed = Set(UserDefaults.standard.stringArray(forKey: Self.indexedKey) ?? [])
+            let new = recordings.filter { !indexed.contains($0.id) }
+            let ids = recordings.map(\.id)
+            let gone = indexed.subtracting(ids)
+            guard !new.isEmpty || !gone.isEmpty else { return }
+            let entities = new.map(entity)
             // Noted once Spotlight has them: noted before, calls it failed to take were never offered again.
             do {
                 if !gone.isEmpty { try await CSSearchableIndex.default().deleteAppEntities(identifiedBy: Array(gone), ofType: CallEntity.self) }
@@ -182,7 +186,8 @@ enum CalendarEvents {
     private func index(_ recording: Recording) {
         guard Self.indexesSpotlight else { return }
         let entity = entity(of: recording)
-        Task {
+        spotlightWork = Task { [previous = spotlightWork] in
+            await previous?.value
             guard (try? await CSSearchableIndex.default().indexAppEntities([entity])) != nil else { return }
             var indexed = UserDefaults.standard.stringArray(forKey: Self.indexedKey) ?? []
             if !indexed.contains(entity.id) { indexed.append(entity.id); UserDefaults.standard.set(indexed, forKey: Self.indexedKey) }
@@ -539,6 +544,25 @@ enum CalendarEvents {
         recordings.removeAll { $0.id == recording.id }
         updateSpotlight()
         return trashed as URL?
+    }
+
+    func discard(_ recording: Recording) {
+        let files = FileManager.default
+        for folder in [recording.folder, recording.copiesFolder] {
+            do {
+                try files.removeItem(at: folder)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                // The folder is already gone, or no copies were made.
+            } catch {
+                log.error("Could not remove \(folder.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("recording", "Could not remove \(folder.path): \(error.localizedDescription)")
+            }
+        }
+        guard !files.fileExists(atPath: recording.folder.path) else { return }
+        recordings.removeAll { $0.id == recording.id }
+        transcripts.removeValue(forKey: recording.id)
+        phrases.removeValue(forKey: recording.id)
+        updateSpotlight()
     }
 
     func revealInFinder(_ recording: Recording? = nil) {

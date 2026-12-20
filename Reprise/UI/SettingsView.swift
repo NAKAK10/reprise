@@ -119,8 +119,8 @@ private struct GeneralSettings: View {
             }
             Section {
                 Toggle(isOn: $askNameAfterCall) {
-                    Text("Ask for a name after each call")
-                    Text("Edit the title as soon as the call is saved.")
+                    Text("Ask whether to save after each call")
+                    Text("Choose whether to keep the call and edit its title when it ends.")
                 }
                 Picker("Run a shortcut", selection: $shortcut) {
                     Text("None").tag("")

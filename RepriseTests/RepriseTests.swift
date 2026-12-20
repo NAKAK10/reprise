@@ -394,6 +394,25 @@ struct TranscriptionServiceTests {
         #expect(first.id != second.id)
     }
 
+    @Test func discardingRemovesTheRecordingAndItsCopies() throws {
+        let files = FileManager.default
+        let recording = try store.create(app: nil, at: .now)
+        defer {
+            try? files.removeItem(at: recording.folder)
+            try? files.removeItem(at: recording.copiesFolder)
+        }
+        store.save(recording)
+        try files.createDirectory(at: recording.copiesFolder, withIntermediateDirectories: true)
+        try Data([1]).write(to: recording.copiesFolder.appending(path: "audio.m4a"))
+        #expect(store.recordings.contains { $0.id == recording.id })
+
+        store.discard(recording)
+        store.discard(recording)
+        #expect(!files.fileExists(atPath: recording.folder.path))
+        #expect(!files.fileExists(atPath: recording.copiesFolder.path))
+        #expect(!store.recordings.contains { $0.id == recording.id })
+    }
+
     /// The movie plays the call from its first second: the sound from before the screen recording
     /// began too, over the first frame, then the picture where it was recorded.
     @Test func movieGetsTheCallsSound() async throws {
