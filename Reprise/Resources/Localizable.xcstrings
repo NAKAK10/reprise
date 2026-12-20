@@ -243,6 +243,16 @@
         }
       }
     },
+    "Apply" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применить"
+          }
+        }
+      }
+    },
     "Apps" : {
       "localizations" : {
         "ru" : {
@@ -539,12 +549,32 @@
         }
       }
     },
+    "Couldn't create the folder." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось создать папку."
+          }
+        }
+      }
+    },
     "Couldn't prepare the audio for upload." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не удалось подготовить звук к отправке."
+          }
+        }
+      }
+    },
+    "Couldn't save the library folder." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить выбранную папку медиатеки."
           }
         }
       }
@@ -635,6 +665,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Конец фрагмента"
+          }
+        }
+      }
+    },
+    "Enter an absolute folder path." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите абсолютный путь к папке."
           }
         }
       }
@@ -941,6 +981,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Язык"
+          }
+        }
+      }
+    },
+    "Library folder path" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Путь к папке медиатеки"
           }
         }
       }

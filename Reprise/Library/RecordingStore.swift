@@ -113,8 +113,9 @@ enum CalendarEvents {
 
     /// Shows and saves the calls in `folder` from now on: the default folder for none. The calls
     /// recorded so far stay where they are.
-    func useLibrary(at folder: URL?) {
-        UserDefaults.standard.set(folder.flatMap { $0.path == Self.defaultRoot.path ? nil : try? $0.bookmarkData() }, forKey: Self.rootKey)
+    func useLibrary(at folder: URL?) throws {
+        let bookmark = try folder.flatMap { $0.path == Self.defaultRoot.path ? nil : try $0.bookmarkData() }
+        UserDefaults.standard.set(bookmark, forKey: Self.rootKey)
         Self.root = Self.chosenRoot()
         reload()
     }

@@ -89,7 +89,7 @@ On first start, Reprise asks for the **Microphone** (your voice) and **System Au
 - **The pill.** Drag it anywhere. Double-click it to hide it until the call ends, and the menu bar shows the time instead.
 - **Marks.** Hover over the pill and click the flag, or add **Mark This Moment** to a shortcut with a keyboard shortcut. In the library, a click on a flag plays from a few seconds before it.
 - **After each call.** In **Settings > General**, pick a shortcut. It gets the call's folder once it's saved, with the transcript if Reprise transcribes calls automatically.
-- **Space.** **Settings > General > Keep screen recordings** moves older screen recordings to the Trash. The calls stay, with their sound. **Saved in › Change…** keeps new calls in another folder: on another disk, in iCloud Drive, or on a server.
+- **Space.** **Settings > General > Keep screen recordings** moves older screen recordings to the Trash. The calls stay, with their sound. Under **Saved in**, type a folder path and press Return or click **Apply**, or click **Change…** to pick a folder. Reprise creates a missing folder and saves new calls there. The default is `~/Movies/Reprise`.
 - **Without a call.** Choose **Start Recording** in the menu bar, or press ⌘N in the library.
 - **A recording from elsewhere.** Share a sound file or movie to Reprise from Finder, Voice Memos or QuickTime, or choose **Open With › Reprise**: it joins the library under its own name and is transcribed. If Reprise isn't in the Share menu, turn it on in **System Settings › General › Login Items & Extensions › Sharing**. Dropped onto the library, a file is transcribed only if calls are.
 

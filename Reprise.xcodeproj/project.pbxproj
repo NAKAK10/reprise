@@ -11,6 +11,7 @@
 		100CA0E03F982E94E1F6946E /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438CB871386C50B0A6B135BA /* ShareViewController.swift */; };
 		102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D7A97E0A178B23A70E2B81 /* DriveTests.swift */; };
 		143221A29DFBC07423A16777 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D223B7738F8D7E2EEB012EA /* Intents.swift */; };
+		1CE545A320AE352B0E9F0BF4 /* LibraryPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81DADD6DFBE031848E2C7386 /* LibraryPath.swift */; };
 		32C5A72F0C71A1F05F6A5260 /* CallNamePromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7254F43FA5932C0E6BA997D7 /* CallNamePromptTests.swift */; };
 		33A081B7DA3D70FBF24411CE /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8E81ABB7728C79F330920819 /* AppIcon.icon */; };
 		3C92ED9F2027E97EE51E2761 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28571E0825C5C03BFAA9CA6F /* Updater.swift */; };
@@ -40,6 +41,7 @@
 		B961B9A11BA5F240D4C5D7C8 /* EchoCanceller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDCD272D005FFDEB78D9C23 /* EchoCanceller.swift */; };
 		CA06D8BAA63E699164167FDC /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81C1FDC30EE7E8205BF02A6B /* Island.swift */; };
 		E4F027582A1BEDE13E91022F /* RepriseShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 82D0B4E5842E4672CFC45CE8 /* RepriseShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */; };
 		F0994136B0979CC2555251DF /* DriveUploads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29F0967BADBD5BEFFBAD6881 /* DriveUploads.swift */; };
 		F10520BEB11D21149E39239A /* RecordControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0781C65648A5B23F50E5DDFD /* RecordControl.swift */; };
 		F4917861A14FCC528E83DED7 /* Transcriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC49C9C574B9EDCD3B3B6CA0 /* Transcriber.swift */; };
@@ -111,8 +113,10 @@
 		7B7DEFA51BD022745B069C07 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		7CFA3FB35EBD9428265A0876 /* RepriseControls.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RepriseControls.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		81C1FDC30EE7E8205BF02A6B /* Island.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Island.swift; sourceTree = "<group>"; };
+		81DADD6DFBE031848E2C7386 /* LibraryPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPath.swift; sourceTree = "<group>"; };
 		82D0B4E5842E4672CFC45CE8 /* RepriseShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RepriseShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		892A0B78D5E7B007506D76FF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPathTests.swift; sourceTree = "<group>"; };
 		8B74C2926E335B3CA694E824 /* AppShortcuts.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AppShortcuts.xcstrings; sourceTree = "<group>"; };
 		8E81ABB7728C79F330920819 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		8EDCD272D005FFDEB78D9C23 /* EchoCanceller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EchoCanceller.swift; sourceTree = "<group>"; };
@@ -154,6 +158,7 @@
 			children = (
 				7254F43FA5932C0E6BA997D7 /* CallNamePromptTests.swift */,
 				92D7A97E0A178B23A70E2B81 /* DriveTests.swift */,
+				89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */,
 				C8CE99097E36215A297E2A71 /* RepriseTests.swift */,
 			);
 			path = RepriseTests;
@@ -269,6 +274,7 @@
 		CEA5F819DB282B0188078055 /* Library */ = {
 			isa = PBXGroup;
 			children = (
+				81DADD6DFBE031848E2C7386 /* LibraryPath.swift */,
 				CA49747C7F467D90DE80AC2A /* RecordingStore.swift */,
 			);
 			path = Library;
@@ -472,6 +478,7 @@
 			files = (
 				32C5A72F0C71A1F05F6A5260 /* CallNamePromptTests.swift in Sources */,
 				102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */,
+				E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */,
 				0CCD77FB1BC66CB469641CC4 /* RepriseTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -500,6 +507,7 @@
 				B961B9A11BA5F240D4C5D7C8 /* EchoCanceller.swift in Sources */,
 				143221A29DFBC07423A16777 /* Intents.swift in Sources */,
 				CA06D8BAA63E699164167FDC /* Island.swift in Sources */,
+				1CE545A320AE352B0E9F0BF4 /* LibraryPath.swift in Sources */,
 				796A40F671A89D120CEDA539 /* LibraryView.swift in Sources */,
 				591DB9213208ADFD9A881DC1 /* MeetingDetector.swift in Sources */,
 				7FAAF0B280BA1AADCD3A49A6 /* MenuBarView.swift in Sources */,

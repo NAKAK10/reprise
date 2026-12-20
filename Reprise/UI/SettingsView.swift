@@ -40,6 +40,8 @@ private struct GeneralSettings: View {
     @AppStorage(Shortcut.key) private var shortcut = ""
     @AppStorage(RecordingStore.keepScreenKey) private var keepScreenDays = 0
     @State private var library = RecordingStore.root
+    @State private var libraryPath = LibraryPath.display(RecordingStore.root)
+    @State private var libraryError: LocalizedStringKey?
     @State private var librarySize: Int64?
     @State private var shortcuts: [String] = []
     @AppStorage("screenAccessRequested") private var screenRequested = false
@@ -67,16 +69,7 @@ private struct GeneralSettings: View {
                         Text("Allow Reprise in Login Items.")
                     }
                 }
-                LabeledContent {
-                    Button("Show in Finder") { model.store.revealInFinder() }
-                    Button("Change…", action: chooseLibrary)
-                        .disabled(model.isBusy) // never under a recording, its echo removal or a transcription
-                } label: {
-                    Text("Saved in")
-                    let path = library.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~")
-                    Text(librarySize.map { "\(path) · \($0.formatted(.byteCount(style: .file)))" } ?? path)
-                }
-                .task(id: library) { librarySize = await RecordingStore.size(of: library) }
+                librarySettings
                 Picker(selection: $keepScreenDays) {
                     Text("Forever").tag(0)
                     Text("3 Months").tag(90)
@@ -180,6 +173,56 @@ private struct GeneralSettings: View {
 }
 
 extension GeneralSettings {
+    private var librarySettings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Saved in")
+                Spacer()
+                if let librarySize {
+                    Text(librarySize, format: .byteCount(style: .file))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                TextField("Library folder path", text: $libraryPath)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(applyLibraryPath)
+                    .onChange(of: libraryPath) { libraryError = nil }
+                    .disabled(model.isBusy)
+                Button("Apply", action: applyLibraryPath)
+                    .disabled(model.isBusy)
+                Button("Change…", action: chooseLibrary)
+                    .disabled(model.isBusy)
+                Button("Show in Finder") { model.store.revealInFinder() }
+            }
+            if let libraryError {
+                Text(libraryError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .task(id: library) {
+            librarySize = nil
+            let size = await RecordingStore.size(of: library)
+            if !Task.isCancelled { librarySize = size }
+        }
+    }
+
+    private func applyLibraryPath() {
+        guard !model.isBusy else { return }
+        guard let folder = LibraryPath.resolve(libraryPath) else {
+            libraryError = "Enter an absolute folder path."
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            libraryError = "Couldn't create the folder."
+            return
+        }
+        selectLibrary(folder)
+    }
+
     /// A folder elsewhere: on another disk, in iCloud Drive, or on a server, as the user wants it kept.
     private func chooseLibrary() {
         let panel = NSOpenPanel()
@@ -190,8 +233,19 @@ extension GeneralSettings {
         panel.prompt = String(localized: "Choose")
         panel.message = String(localized: "Reprise saves new calls in this folder and shows the calls in it. The calls recorded so far stay where they are: to keep them in the library, move their folders here in Finder.")
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        model.store.useLibrary(at: folder)
-        library = RecordingStore.root
+        selectLibrary(folder)
+    }
+
+    private func selectLibrary(_ folder: URL) {
+        guard !model.isBusy else { return }
+        do {
+            try model.store.useLibrary(at: folder)
+            library = RecordingStore.root
+            libraryPath = LibraryPath.display(library)
+            libraryError = nil
+        } catch {
+            libraryError = "Couldn't save the library folder."
+        }
     }
 }
 
