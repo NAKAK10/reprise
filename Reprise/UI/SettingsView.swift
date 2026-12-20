@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Stored, so a button elsewhere can open Settings on the tab it's about.
 enum SettingsTab: String, CaseIterable {
-    case general, apps, transcription
+    case general, apps, transcription, drive
     static let key = "settingsTab"
 }
 
@@ -16,6 +16,7 @@ struct SettingsView: View {
             Tab("General", systemImage: "gearshape", value: .general) { GeneralSettings() }
             Tab("Apps", systemImage: "app.badge.checkmark", value: .apps) { AppsSettings() }
             Tab("Transcription", systemImage: "text.bubble", value: .transcription) { TranscriptionSettingsView() }
+            Tab("Google Drive", systemImage: "externaldrive", value: .drive) { DriveSettingsView() }
         }
         // Checkboxes, as in Safari's and Mail's settings: switches had macOS render their glass,
         // 307 MB at the window's opening for a moment, and 3 MB more kept after it closed.
@@ -35,6 +36,7 @@ private struct GeneralSettings: View {
     @AppStorage(AppModel.sideFormatKey) private var sideFormat = "m4a"
     @AppStorage(CalendarEvents.key) private var calendarTitles = false
     @State private var calendars = CalendarEvents.isAllowed
+    @AppStorage(CallNamePrompts.key) private var askNameAfterCall = true
     @AppStorage(Shortcut.key) private var shortcut = ""
     @AppStorage(RecordingStore.keepScreenKey) private var keepScreenDays = 0
     @State private var library = RecordingStore.root
@@ -121,6 +123,10 @@ private struct GeneralSettings: View {
                 Toggle("Show the floating pill while recording", isOn: $showPill)
             }
             Section {
+                Toggle(isOn: $askNameAfterCall) {
+                    Text("Ask for a name after each call")
+                    Text("Edit the title as soon as the call is saved.")
+                }
                 Picker("Run a shortcut", selection: $shortcut) {
                     Text("None").tag("")
                     Divider()

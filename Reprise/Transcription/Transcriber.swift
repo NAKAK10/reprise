@@ -368,27 +368,34 @@ nonisolated enum Transcriber {
 
 /// The API key lives in the login Keychain, never in preferences.
 enum Keychain {
-    private static func query(_ account: String) -> [String: Any] {
+    private static let transcription = "dev.nikiomori.reprise.transcription"
+
+    private static func query(_ account: String, service: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.nikiomori.reprise.transcription",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
     }
 
-    static func read(account: String) -> String? {
+    static func read(account: String, service: String = transcription) -> String? {
         var result: AnyObject?
-        var query = query(account)
+        var query = query(account, service: service)
         query[kSecReturnData as String] = true
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    static func write(_ value: String?, account: String) {
-        SecItemDelete(query(account) as CFDictionary)
-        guard let value, !value.isEmpty else { return }
-        var item = query(account)
-        item[kSecValueData as String] = Data(value.utf8)
-        SecItemAdd(item as CFDictionary, nil)
+    @discardableResult
+    static func write(_ value: String?, account: String, service: String = transcription) -> Bool {
+        let query = query(account, service: service)
+        if let value, !value.isEmpty {
+            let data = [kSecValueData as String: Data(value.utf8)]
+            let status = SecItemUpdate(query as CFDictionary, data as CFDictionary)
+            if status != errSecItemNotFound { return status == errSecSuccess }
+            return SecItemAdd(query.merging(data) { _, new in new } as CFDictionary, nil) == errSecSuccess
+        }
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

@@ -26,7 +26,7 @@ A call recorder fails in two ways: you forgot to press Record, or an hour later 
 - **It doesn't miss a call.** It notices calls by itself and asks once, or records without asking for the apps you choose. It can keep a call from its first second, even if you press Record later. It keeps recording through a lost microphone or a new headset, gets the other side back if their sound stops coming while the call goes on, and repairs a recording cut off by a crash.
 - **You see both sides.** While it records, the pill shows the two dots of the logo: one lights up when you speak, the red one when the others do.
 - **Both sides clean.** Without headphones your microphone hears the others from the speakers; after the call Reprise takes them out of your side. In the mix, a quiet guest comes up to your level.
-- **Plain files.** Each call is a folder of ordinary files on your Mac, ready for any player, editor or script. No account, no cloud, no virtual audio driver.
+- **Plain files.** Each call is a folder of ordinary files on your Mac, ready for any player, editor or script. Recording needs no account, cloud service, or virtual audio driver.
 
 ### Optimized to the limit
 
@@ -55,7 +55,7 @@ MIT, no paid version, no account. A call recorder needs your trust, and trust is
 - Records your microphone and the sound of the Mac into one file, and the screen if you want it. For a podcast or an interview, each side can also go into a file of its own, as M4A or uncompressed WAV.
 - Marks a moment with one click on the pill or a hotkey, so you can find it later without taking notes.
 - Names a call after the calendar event it belongs to, with the people invited, if you want.
-- Stops when the call ends.
+- Stops when the call ends and lets you edit the saved title. Turn off the prompt in **Settings > General**.
 - Keeps every call in a library: play it, jump to its marks, search titles, people and transcripts and land on the phrase found, share it, drag it into Mail or Finder.
 - Trims a call, or shares just a part of it, cut without re-encoding.
 - Lives in the system: calls show up in Spotlight with their transcripts, Shortcuts can find and open them, and Control Center gets a Record switch.
@@ -115,6 +115,12 @@ A service that tells voices apart (`diarized_json`, such as Refrain with its spe
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/transcript-dark.png">
   <img src="docs/media/transcript-light.png" width="620" alt="A transcript split by voice: You, Anna, Speaker 2, each with its own color and the time it begins">
 </picture>
+
+## Google Drive
+
+To upload new calls, enable the Drive API in your Google Cloud project and create an OAuth client of type **Desktop app**. If the consent screen is in Testing, add your Google account as a test user. In **Settings > Google Drive**, enter the **OAuth Client ID** and **Client Secret**, click **Connect Google Drive**, then approve access in the browser. Turn on **Upload calls to Google Drive**.
+
+**Folder in Google Drive** is a path from My Drive, for example `通話録音/Reprise`. It defaults to `Reprise`. Reprise creates missing folders it can access through its per-file Drive permission. Turn on **Include screen recordings** to upload the movie alongside the call. Failed uploads stay queued for the next launch or save. Keep the call files in place until the upload finishes if an after-call shortcut moves them.
 
 ## Files
 

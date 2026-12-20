@@ -2,7 +2,7 @@ import AVFoundation
 import OSLog
 import SwiftUI
 
-let log = Logger(subsystem: "dev.nikiomori.reprise", category: "app")
+nonisolated let log = Logger(subsystem: "dev.nikiomori.reprise", category: "app")
 
 /// Unit tests run inside the app.
 let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -24,6 +24,9 @@ enum IslandState: Equatable {
 
     let store = RecordingStore()
     let detector = MeetingDetector()
+    private let names = CallNamePrompts()
+    private var quitting = false
+    @ObservationIgnored private var afterTranscribing: [Recording.ID: [(Recording) -> Void]] = [:]
     private(set) var island = IslandState.hidden {
         // The prompt went away without a Record: nobody wanted that early audio.
         didSet { if let app = preroll?.recording.app, island != .prompt(app) { discardPreroll() } }
@@ -190,7 +193,7 @@ enum IslandState: Equatable {
             pillHidden ? show(.recording, for: .seconds(2)) : show(.recording)
             if let screenProblem { show(.problem(screenProblem), for: .seconds(8)) }
             Task { await watch(recording.id, audio) }
-            if let app, !detector.active.contains(app) { await stopRecording() } // the call ended while starting
+            if let app, !detector.active.contains(app) { stop() } // the call ended while starting
         } catch {
             log.error("Recording failed to start: \(error.localizedDescription, privacy: .public)")
             show(.problem(error.localizedDescription), for: .seconds(6))
@@ -370,15 +373,37 @@ enum IslandState: Equatable {
         case .prompt: break // the next call's prompt still waits for an answer
         default: show(.saved(recording), for: .seconds(5))
         }
-        // After the save, and not waited for by a quit: the call is safe, this only improves it.
-        // The transcript and the shortcut get your side clean.
-        cancelEcho(in: recording) { [self] in
-            if UserDefaults.standard.bool(forKey: TranscriptionSettings.autoKey), TranscriptionSettings.service != nil {
-                transcribe(recording, then: Shortcut.runAfterCall) // with its transcript
-            } else {
-                Shortcut.runAfterCall(recording)
+        DriveUploads.shared.retryPending()
+        if shouldAskForName,
+                  let title = await names.ask(title: recording.title), !title.isEmpty {
+            rename(recording, to: title)
+        }
+        guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
+        if case .saved(let shown) = island, shown.id == named.id { island = .saved(named) }
+        let folder = named.folder
+        let afterTranscription: (Recording) -> Void = { _ in
+            Task {
+                await Shortcut.runAfterCall(in: folder)
+                DriveUploads.shared.enqueue(named, in: folder)
             }
         }
+        cancelEcho(in: named) { [self] in
+            if UserDefaults.standard.bool(forKey: TranscriptionSettings.autoKey), TranscriptionSettings.service != nil {
+                transcribe(named, then: afterTranscription)
+            } else {
+                afterTranscription(named)
+            }
+        }
+    }
+
+    private var shouldAskForName: Bool {
+        if case .prompt = island { return false }
+        return !quitting && UserDefaults.standard.bool(forKey: CallNamePrompts.key)
+    }
+
+    func prepareToQuit() {
+        quitting = true
+        names.keepDefaults()
     }
 
     /// Your side being cleaned of the others' echo, by call. Observed, for `isBusy`.
@@ -465,6 +490,7 @@ enum IslandState: Equatable {
     private func show(_ state: IslandState, for duration: Duration? = nil) {
         islandTimeout?.cancel()
         island = state
+        if case .prompt = state { names.keepDefaults() }
         // The panel never takes focus, so VoiceOver wouldn't notice it.
         let spoken: String? = switch state {
         case .prompt(let app): String(localized: "\(app.name): Record this call?")
@@ -503,7 +529,7 @@ enum IslandState: Equatable {
 
     /// Something is writing into a call's folder: the library mustn't move to another folder now, or
     /// it would write to the folder of the same name there, which isn't.
-    var isBusy: Bool { session != nil || preroll != nil || !saving.isEmpty || !echoes.isEmpty || !transcribing.isEmpty }
+    var isBusy: Bool { session != nil || preroll != nil || !saving.isEmpty || names.isPending || !echoes.isEmpty || !transcribing.isEmpty }
 
     /// Being recorded or saved: its files aren't done yet.
     func isLive(_ recording: Recording) -> Bool {
@@ -603,7 +629,11 @@ enum IslandState: Equatable {
 
     /// `then`: once it's done, whether it worked or not.
     func transcribe(_ recording: Recording, then done: @escaping (Recording) -> Void = { _ in }) {
-        guard !isLive(recording), transcribing[recording.id] == nil, let service = TranscriptionSettings.service else { return done(recording) }
+        if transcribing[recording.id] != nil {
+            afterTranscribing[recording.id, default: []].append(done)
+            return
+        }
+        guard !isLive(recording), let service = TranscriptionSettings.service else { return done(recording) }
         transcribing[recording.id] = 0
         transcriptionErrors[recording.id] = nil
         let apiKey = TranscriptionSettings.apiKey
@@ -635,7 +665,9 @@ enum IslandState: Equatable {
             }
             transcribing[recording.id] = nil
             store.save(store.recordings.first { $0.id == recording.id } ?? recording) // nudge observers
+            let waiting = afterTranscribing.removeValue(forKey: recording.id) ?? []
             done(recording)
+            for resume in waiting { resume(recording) }
         }
     }
 }
@@ -643,19 +675,22 @@ enum IslandState: Equatable {
 /// A shortcut from the Shortcuts app that gets each call's folder once it's saved: to move the
 /// files, run a script on them, or send them on. What Reprise itself doesn't do, the user's own tools can.
 enum Shortcut {
-    static let key = "afterCallShortcut"
+    nonisolated static let key = "afterCallShortcut"
 
-    static func runAfterCall(_ recording: Recording) {
+    @concurrent static func runAfterCall(in folder: URL) async {
         guard let name = UserDefaults.standard.string(forKey: key), !name.isEmpty else { return }
-        let run = Process()
-        run.executableURL = URL(filePath: "/usr/bin/shortcuts")
-        run.arguments = ["run", name, "--input-path", recording.folder.path]
-        run.terminationHandler = { run in
-            let status = run.terminationStatus
-            Task { @MainActor in log.notice("Shortcut after the call ended with \(status)") }
-        }
-        do { try run.run() } catch {
-            log.error("Shortcut after the call didn't start: \(error.localizedDescription, privacy: .public)")
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            let run = Process()
+            run.executableURL = URL(filePath: "/usr/bin/shortcuts")
+            run.arguments = ["run", name, "--input-path", folder.path]
+            run.terminationHandler = { run in
+                log.notice("Shortcut after the call ended with \(run.terminationStatus)")
+                finished.resume()
+            }
+            do { try run.run() } catch {
+                log.error("Shortcut after the call didn't start: \(error.localizedDescription, privacy: .public)")
+                finished.resume()
+            }
         }
     }
 

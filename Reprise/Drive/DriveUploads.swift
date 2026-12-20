@@ -1,0 +1,236 @@
+import Foundation
+import Observation
+import OSLog
+
+enum DriveSettings {
+    static let uploadKey = "driveUpload"
+    static let clientIDKey = "driveClientID"
+    static let pathKey = "driveFolderPath"
+    static let screenKey = "driveIncludeScreen"
+    static let defaultPath = "Reprise"
+    static let keychainService = "dev.nikiomori.reprise.drive"
+    static let secretAccount = "clientSecret"
+    static let tokenAccount = "refreshToken"
+
+    static var clientSecret: String {
+        Keychain.read(account: secretAccount, service: keychainService) ?? ""
+    }
+}
+
+struct DriveUploadJob: Codable, Equatable {
+    let path: String
+    let remoteName: String
+}
+
+struct DriveUploadState: Codable {
+    struct RemoteItem: Codable, Hashable {
+        let parent: String
+        let name: String
+        let kind: String
+    }
+
+    private(set) var pending: [DriveUploadJob] = []
+    private(set) var uploaded: Set<String> = []
+    var reservations: [RemoteItem: String] = [:]
+    var lastResult: String?
+
+    mutating func enqueue(_ job: DriveUploadJob) {
+        guard !uploaded.contains(job.path), !pending.contains(where: { $0.path == job.path }) else { return }
+        pending.append(job)
+    }
+
+    mutating func complete(_ job: DriveUploadJob) {
+        uploaded.insert(job.path)
+        pending.removeAll { $0.path == job.path }
+    }
+
+    static func load(from url: URL) throws -> Self {
+        do {
+            return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return Self()
+        }
+    }
+
+    func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+@Observable final class DriveUploads {
+    static let shared = DriveUploads()
+
+    private let url = URL.applicationSupportDirectory.appending(path: "Reprise/drive-uploads.json")
+    private var state = DriveUploadState()
+    private var queueError: String?
+    @ObservationIgnored private var queueLoaded = false
+    private var connectionError: String?
+    private var refreshToken: String?
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    @ObservationIgnored private var tryAgain = false
+    private var authorization: Task<Void, Never>?
+
+    var connected: Bool { refreshToken != nil }
+    var connecting: Bool { authorization != nil }
+    var pendingCount: Int { state.pending.count }
+    var connectionMessage: String? { connectionError }
+    var status: String { queueError ?? state.lastResult ?? String(localized: "No uploads yet") }
+
+    private init() {
+        refreshToken = Keychain.read(account: DriveSettings.tokenAccount, service: DriveSettings.keychainService)
+    }
+
+    func loadQueue() {
+        guard !queueLoaded else { return }
+        do {
+            var disk = try DriveUploadState.load(from: url)
+            for job in state.pending { disk.enqueue(job) }
+            state = disk
+            queueLoaded = true
+            queueError = nil
+        } catch {
+            reportQueueError(error)
+        }
+    }
+
+    func connect(clientID: String, secret: String) {
+        guard !connected, !connecting else { return }
+        let client = DriveClient(id: clientID.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 secret: secret.trimmingCharacters(in: .whitespacesAndNewlines))
+        authorization = Task {
+            defer { authorization = nil }
+            connectionError = nil
+            do {
+                guard Keychain.write(client.secret, account: DriveSettings.secretAccount, service: DriveSettings.keychainService) else {
+                    throw Failure("Couldn’t save the Google Drive client secret to Keychain.")
+                }
+                try await DriveOAuth.connect(client) { token in
+                    guard Keychain.write(token, account: DriveSettings.tokenAccount, service: DriveSettings.keychainService) else {
+                        throw Failure("Couldn’t save Google Drive access to Keychain.")
+                    }
+                    UserDefaults.standard.set(client.id, forKey: DriveSettings.clientIDKey)
+                    refreshToken = token
+                }
+                retryPending()
+            } catch {
+                if !Task.isCancelled { connectionError = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelConnect() { authorization?.cancel() }
+
+    func disconnect() {
+        connectionError = nil
+        guard Keychain.write(nil, account: DriveSettings.tokenAccount, service: DriveSettings.keychainService) else {
+            connectionError = String(localized: "Couldn’t remove Google Drive access from Keychain.")
+            return
+        }
+        refreshToken = nil
+        worker?.cancel()
+    }
+
+    func enqueue(_ recording: Recording, in folder: URL) {
+        guard UserDefaults.standard.bool(forKey: DriveSettings.uploadKey) else { return }
+        let job = DriveUploadJob(path: folder.standardizedFileURL.path,
+                                 remoteName: DriveAPI.callFolderName(title: recording.title, date: recording.startedAt))
+        // Keep the job in memory if the disk write fails. No requests start until it is persisted.
+        state.enqueue(job)
+        retryPending()
+    }
+
+    func retryPending() {
+        guard UserDefaults.standard.bool(forKey: DriveSettings.uploadKey) else {
+            worker?.cancel()
+            return
+        }
+        loadQueue()
+        guard queueLoaded else { return }
+        do {
+            if !state.pending.isEmpty { try state.save(to: url) }
+            queueError = nil
+        } catch {
+            reportQueueError(error)
+            return
+        }
+        if worker != nil {
+            tryAgain = true
+            return
+        }
+        guard let refreshToken, !state.pending.isEmpty else { return }
+        let client = DriveClient(id: UserDefaults.standard.string(forKey: DriveSettings.clientIDKey) ?? "",
+                                 secret: DriveSettings.clientSecret)
+        worker = Task(priority: .background) {
+            defer {
+                worker = nil
+                if tryAgain {
+                    tryAgain = false
+                    retryPending()
+                }
+            }
+            let api = DriveAPI(client: client, refreshToken: refreshToken)
+            let defaults = UserDefaults.standard
+            let path = defaults.string(forKey: DriveSettings.pathKey) ?? DriveSettings.defaultPath
+            let includeScreen = defaults.bool(forKey: DriveSettings.screenKey)
+            for job in state.pending {
+                do {
+                    let remote = try await upload(job, with: api, path: path, includeScreen: includeScreen)
+                    try Task.checkCancellation()
+                    var updated = state
+                    updated.complete(job)
+                    updated.reservations = updated.reservations.filter { $0.key.parent != remote }
+                    updated.lastResult = String(localized: "Uploaded \(job.remoteName)")
+                    try updated.save(to: url)
+                    state = updated
+                    log.notice("Google Drive upload completed for \(job.path, privacy: .private)")
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let message = error.localizedDescription
+                    state.lastResult = String(localized: "Upload failed: \(message)")
+                    do { try state.save(to: url) } catch { reportQueueError(error) }
+                    log.error("Google Drive upload failed: \(message, privacy: .private)")
+                    if let error = error as? DriveHTTPError, error.status == 401 || error.reason == "invalid_grant" { return }
+                }
+            }
+        }
+    }
+
+    private func upload(_ job: DriveUploadJob, with api: DriveAPI, path: String, includeScreen: Bool) async throws -> String {
+        for delay in [2, 4] {
+            do {
+                try Task.checkCancellation()
+                return try await api.upload(job, path: path, includeScreen: includeScreen, state: self)
+            } catch {
+                try Task.checkCancellation()
+                let retryable = (error as? DriveHTTPError)?.canRetry ?? (error is URLError)
+                guard retryable else { throw error }
+                try await Task.sleep(for: .seconds(delay))
+            }
+        }
+        return try await api.upload(job, path: path, includeScreen: includeScreen, state: self)
+    }
+
+    func reservation(for item: DriveUploadState.RemoteItem) -> String? { state.reservations[item] }
+
+    func reserve(_ id: String, for item: DriveUploadState.RemoteItem) throws {
+        var updated = state
+        updated.reservations[item] = id
+        try updated.save(to: url)
+        state = updated
+    }
+
+    func releaseReservation(for item: DriveUploadState.RemoteItem) throws {
+        guard state.reservations[item] != nil else { return }
+        var updated = state
+        updated.reservations.removeValue(forKey: item)
+        try updated.save(to: url)
+        state = updated
+    }
+
+    private func reportQueueError(_ error: any Error) {
+        let message = error.localizedDescription
+        queueError = String(localized: "Couldn’t save or read the upload queue: \(message)")
+        log.error("Google Drive queue error: \(message, privacy: .private)")
+    }
+}

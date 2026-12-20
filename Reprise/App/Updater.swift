@@ -75,7 +75,7 @@ import Security
     }
 
     private nonisolated static func latest() async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/nikiomori/reprise/releases/latest")!)
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/NAKAK10/reprise/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let session = URLSession.oneOff()
         defer { session.finishTasksAndInvalidate() }

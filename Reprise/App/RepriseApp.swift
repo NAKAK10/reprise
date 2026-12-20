@@ -8,7 +8,7 @@ struct RepriseApp: App {
     @AppStorage("onboarded") private var onboarded = false
 
     init() {
-        UserDefaults.standard.register(defaults: ["showRecordingPill": true, Updater.autoKey: true])
+        UserDefaults.standard.register(defaults: ["showRecordingPill": true, Updater.autoKey: true, CallNamePrompts.key: true])
         if isTesting {
             // The tests run inside the app: they get a scratch library, never the real one.
             setenv("REPRISE_ROOT", FileManager.default.temporaryDirectory.appending(path: "reprise-tests").path, 1)
@@ -72,7 +72,7 @@ private struct RecordingCommands: Commands {
         }
         // Instead of the default item, which only says help isn't available.
         CommandGroup(replacing: .help) {
-            Link("Reprise on GitHub", destination: URL(string: "https://github.com/nikiomori/reprise")!)
+            Link("Reprise on GitHub", destination: URL(string: "https://github.com/NAKAK10/reprise")!)
         }
     }
 }
@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = AppModel.shared
         _ = Updater.shared
+        if !isTesting { DriveUploads.shared.retryPending() }
         IslandPanel.start()
         log.notice("Launched. Microphone: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue), screen: \(CGPreflightScreenCaptureAccess())")
         // `kill` and friends go through the normal quit, so a recording in progress gets saved.
@@ -97,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Never lose a call: finish writing the file before quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let model = AppModel.shared
+        model.prepareToQuit()
         guard model.session != nil || !model.saving.isEmpty else { return .terminateNow }
         Task {
             await model.stopRecording()
