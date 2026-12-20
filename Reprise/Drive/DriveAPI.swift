@@ -19,14 +19,33 @@ nonisolated struct DriveHTTPError: LocalizedError {
 
     static func logMessage(for error: any Error) -> String {
         guard let http = error as? Self else { return error.localizedDescription }
+        return Self(status: http.status, reason: http.loggableReason).localizedDescription
+    }
+
+    static func debugMessage(for error: any Error) -> String {
+        if let http = error as? Self {
+            let reason = http.loggableReason.map { " (\($0))" } ?? ""
+            return "HTTP \(http.status)\(reason)"
+        }
+        let failure = error as NSError
+        let code = "\(failure.domain) (\(failure.code))"
+        // Locally authored failures and file errors provide context without including request URLs,
+        // headers, response bodies, or the underlying error's userInfo.
+        if error is Failure || (error is CocoaError && !(error is DecodingError)) {
+            return "\(code): \(failure.localizedDescription)"
+        }
+        return code
+    }
+
+    private var loggableReason: String? {
         // Public logs may include known Google error identifiers, but no arbitrary response text.
-        switch http.reason {
+        switch reason {
         case "invalid_grant", "invalid_client", "invalid_request", "unauthorized_client", "unsupported_grant_type",
              "invalid_scope", "access_denied", "authError", "forbidden", "notFound", "insufficientPermissions",
              "rateLimitExceeded", "userRateLimitExceeded", "storageQuotaExceeded", "backendError":
-            return http.localizedDescription
+            return reason
         default:
-            return Self(status: http.status).localizedDescription
+            return nil
         }
     }
 }
@@ -74,6 +93,7 @@ final class DriveAPI {
             parent = try await remoteFolder(named: name, parent: parent, state: state)
         }
         log.notice("Google Drive base folder resolved: \(components.last ?? "My Drive", privacy: .public) (\(parent, privacy: .public))")
+        DebugLog.shared.write("drive", "Google Drive base folder resolved: \(components.isEmpty ? "My Drive" : components.joined(separator: "/")) (\(parent))")
         // Two calls can start in the same minute with the same title. Keep their files in separate folders.
         let marker = SHA256.hash(data: Data(job.path.utf8)).map { String(format: "%02x", $0) }.joined()
         let call = try await remoteFolder(named: job.remoteName, parent: parent, marker: marker, state: state)
@@ -82,6 +102,7 @@ final class DriveAPI {
             let key = DriveUploadState.RemoteItem(parent: call, name: name, kind: mime)
             if try await find(name, parent: call, isFolder: false).isEmpty {
                 log.notice("Google Drive file upload started: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
+                DebugLog.shared.write("drive", "Google Drive file upload started: \(file.path) (\(length) bytes), folder \(call)")
                 let id = try await reservedID(for: key, state: state)
                 let metadata = Metadata(id: id, name: name, parents: [call], mimeType: mime, appProperties: nil)
                 var request = try createRequest(Self.uploads, metadata: metadata, query: [.init(name: "uploadType", value: "resumable")])
@@ -99,12 +120,15 @@ final class DriveAPI {
                     put.setValue(String(length), forHTTPHeaderField: "Content-Length")
                     _ = try await send(put, file: file)
                     log.notice("Google Drive file upload completed: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
+                    DebugLog.shared.write("drive", "Google Drive file upload completed: \(file.path) (\(length) bytes), folder \(call)")
                 } catch let error as DriveHTTPError where error.status == 409 {
                     try await confirmCreated(id, name: name, parent: call)
                     log.notice("Google Drive file upload skipped existing file: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
+                    DebugLog.shared.write("drive", "Google Drive file upload skipped existing file: \(file.path) (\(length) bytes), folder \(call)")
                 }
             } else {
                 log.notice("Google Drive file upload skipped existing file: \(file.path, privacy: .public) (\(length) bytes), folder \(call, privacy: .public)")
+                DebugLog.shared.write("drive", "Google Drive file upload skipped existing file: \(file.path) (\(length) bytes), folder \(call)")
             }
         }
         return call
@@ -139,6 +163,7 @@ final class DriveAPI {
                 try state.releaseReservation(for: key)
                 if marker != nil {
                     log.notice("Google Drive call folder found: \(name, privacy: .public) (\(existing.id, privacy: .public))")
+                    DebugLog.shared.write("drive", "Google Drive call folder found: \(name) (\(existing.id))")
                 }
                 return existing.id
             }
@@ -153,6 +178,7 @@ final class DriveAPI {
                 _ = try await send(createRequest(Self.files, metadata: metadata, query: []))
                 if marker != nil {
                     log.notice("Google Drive call folder created: \(name, privacy: .public) (\(id, privacy: .public))")
+                    DebugLog.shared.write("drive", "Google Drive call folder created: \(name) (\(id))")
                 }
             } catch let error as DriveHTTPError where error.status == 409 {
                 let existing = try await confirmCreated(id, name: name, parent: parent)
@@ -163,6 +189,7 @@ final class DriveAPI {
                 }
                 if marker != nil {
                     log.notice("Google Drive call folder found: \(name, privacy: .public) (\(id, privacy: .public))")
+                    DebugLog.shared.write("drive", "Google Drive call folder found: \(name) (\(id))")
                 }
             }
             return id

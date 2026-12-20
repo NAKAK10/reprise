@@ -46,6 +46,8 @@ private struct GeneralSettings: View {
     @State private var shortcuts: [String] = []
     @AppStorage("screenAccessRequested") private var screenRequested = false
     @AppStorage(Updater.autoKey) private var checkForUpdates = true
+    @AppStorage(DebugLog.key) private var debugLogging = false
+    @State private var debugLogError: String?
     @State private var loginItem = SMAppService.mainApp.status
     @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var screen = ScreenRecorder.hasPermission
@@ -160,6 +162,35 @@ private struct GeneralSettings: View {
                 Toggle("Check for updates automatically", isOn: $checkForUpdates)
                 UpdateRow(updater: .shared)
             }
+            Section("Debug") {
+                Toggle(isOn: Binding {
+                    debugLogging
+                } set: { on in
+                    debugLogging = on
+                    if on {
+                        RepriseApp.logEnvironment("Debug logging enabled")
+                    } else {
+                        DebugLog.shared.finishWriting()
+                    }
+                }) {
+                    Text("Debug logging")
+                    Text("Writes detailed logs for troubleshooting to ~/Library/Logs/Reprise/debug.log. Rotates at 2 MB, keeping 3 files.")
+                }
+                HStack {
+                    Button("Show Logs in Finder") {
+                        manageDebugLogs {
+                            let target = try DebugLog.shared.finderTarget()
+                            NSWorkspace.shared.activateFileViewerSelecting([target])
+                        }
+                    }
+                    Button("Clear Logs") { manageDebugLogs { try DebugLog.shared.clear() } }
+                }
+                if let debugLogError {
+                    Text(debugLogError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
         }
         .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -173,6 +204,15 @@ private struct GeneralSettings: View {
 }
 
 extension GeneralSettings {
+    private func manageDebugLogs(_ action: () throws -> Void) {
+        do {
+            try action()
+            debugLogError = nil
+        } catch {
+            debugLogError = error.localizedDescription
+        }
+    }
+
     private var librarySettings: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {

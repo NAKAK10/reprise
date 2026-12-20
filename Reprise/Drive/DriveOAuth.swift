@@ -55,6 +55,7 @@ nonisolated enum DriveOAuth {
                 }
             case .answer(let code, let connection):
                 log.notice("Google Drive browser callback received")
+                DebugLog.shared.write("oauth", "Google Drive browser callback received")
                 timeout.cancel()
                 do {
                     guard let code else { throw Failure("Google Drive access was declined.") }
@@ -73,6 +74,7 @@ nonisolated enum DriveOAuth {
     }
 
     private static func exchangeCode(_ client: DriveClient, code: String, redirect: String, verifier: String) async throws -> String {
+        DebugLog.shared.write("oauth", "Google Drive token exchange started")
         do {
             let tokens = try await token(client, fields: [
                 ("grant_type", "authorization_code"), ("redirect_uri", redirect),
@@ -83,17 +85,27 @@ nonisolated enum DriveOAuth {
                 throw Failure("Google didn’t provide a refresh token. Connect Google Drive again.")
             }
             log.notice("Google Drive token exchange succeeded")
+            DebugLog.shared.write("oauth", "Google Drive token exchange succeeded")
             return refresh
         } catch {
             if !Task.isCancelled {
                 log.error("Google Drive token exchange failed: \(DriveHTTPError.logMessage(for: error), privacy: .public)")
+                DebugLog.shared.write("oauth", "Google Drive token exchange failed: \(DriveHTTPError.debugMessage(for: error))")
             }
             throw error
         }
     }
 
     static func refresh(_ client: DriveClient, token: String) async throws -> String {
-        try await self.token(client, fields: [("grant_type", "refresh_token"), ("refresh_token", token)]).accessToken
+        DebugLog.shared.write("oauth", "Google Drive access token refresh started")
+        do {
+            let tokens = try await self.token(client, fields: [("grant_type", "refresh_token"), ("refresh_token", token)])
+            DebugLog.shared.write("oauth", "Google Drive access token refresh succeeded")
+            return tokens.accessToken
+        } catch {
+            DebugLog.shared.write("oauth", "Google Drive access token refresh failed: \(DriveHTTPError.debugMessage(for: error))")
+            throw error
+        }
     }
 
     private static func token(_ client: DriveClient, fields: [(String, String)]) async throws -> Tokens {

@@ -21,6 +21,15 @@ struct RepriseApp: App {
         }
     }
 
+    static func logEnvironment(_ event: String) {
+        let defaults = UserDefaults.standard
+        DebugLog.shared.write("app",
+            "\(event): Reprise \(Updater.current), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), "
+            + "library=\(RecordingStore.root.path), askNameAfterCall=\(defaults.bool(forKey: CallNamePrompts.key)), "
+            + "calendarTitles=\(defaults.bool(forKey: CalendarEvents.key)), driveUpload=\(defaults.bool(forKey: DriveSettings.uploadKey)), "
+            + "driveFolderPath=\(defaults.string(forKey: DriveSettings.pathKey) ?? DriveSettings.defaultPath)")
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuBarView(model: .shared)
@@ -81,11 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        RepriseApp.logEnvironment("Launched")
         _ = AppModel.shared
         _ = Updater.shared
         if !isTesting { DriveUploads.shared.retryPending() }
         IslandPanel.start()
         log.notice("Launched. Microphone: \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue), screen: \(CGPreflightScreenCaptureAccess())")
+        DebugLog.shared.write("app", "Permissions at launch: microphone=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue), screen=\(CGPreflightScreenCaptureAccess())")
         // `kill` and friends go through the normal quit, so a recording in progress gets saved.
         signal(SIGTERM, SIG_IGN)
         termination.setEventHandler { quit() }

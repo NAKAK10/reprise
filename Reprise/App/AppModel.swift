@@ -5,7 +5,7 @@ import SwiftUI
 nonisolated let log = Logger(subsystem: "dev.nikiomori.reprise", category: "app")
 
 /// Unit tests run inside the app.
-let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+nonisolated let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
 /// What the floating island at the top of the screen is showing.
 enum IslandState: Equatable {
@@ -84,6 +84,7 @@ enum IslandState: Equatable {
             let cut = store.recordings.filter { FileManager.default.fileExists(atPath: $0.partialAudioURL.path) }
             saving.formUnion(cut.map(\.id))
             for recording in cut {
+                DebugLog.shared.write("recording", "Recovering unfinished recording: \(recording.id)")
                 await store.finalize(recording)
                 saving.remove(recording.id)
             }
@@ -95,6 +96,7 @@ enum IslandState: Equatable {
 
     private func callStarted(_ app: MeetingApp) {
         log.notice("Call started in \(app.id, privacy: .public), rule: \(app.rule.rawValue, privacy: .public)")
+        DebugLog.shared.write("call", "Call started in \(app.id), rule: \(app.rule.rawValue)")
         guard session == nil, app.rule != .never else { return }
         Task {
             let app = await app.namedAfterCallSite() // a web call under its site: "Google Meet call"
@@ -112,6 +114,7 @@ enum IslandState: Equatable {
 
     private func callEnded(_ app: MeetingApp) {
         log.notice("Call ended in \(app.id, privacy: .public)")
+        DebugLog.shared.write("call", "Call ended in \(app.id), rule: \(app.rule.rawValue)")
         if session?.recording.app == app {
             Task { // after this tick, so a call that ended in it too isn't offered
                 stop()
@@ -119,6 +122,9 @@ enum IslandState: Equatable {
                 if let next = detector.active.first { callStarted(next) }
             }
         } else if island == .prompt(app) {
+            if !promptAccepted {
+                DebugLog.shared.write("prompt", "Record prompt ignored for \(app.id): call ended")
+            }
             show(.hidden)
         }
     }
@@ -131,8 +137,13 @@ enum IslandState: Equatable {
     /// The call starting: in the library before the screen starts, and live already.
     @ObservationIgnored private var startingID: Recording.ID?
     @ObservationIgnored private var prerolling: Task<Void, Never>?
+    @ObservationIgnored private var promptAccepted = false
 
     func startRecording(app: MeetingApp?) async {
+        if let app, island == .prompt(app), !promptAccepted {
+            promptAccepted = true
+            DebugLog.shared.write("prompt", "Record prompt answered for \(app.id): record")
+        }
         await prerolling?.value // Record was pressed while the early capture was still starting
         guard session == nil, !starting else { return } // a double-click must not start two recorders
         starting = true
@@ -144,6 +155,7 @@ enum IslandState: Equatable {
                 (recording, audio) = (kept.recording, kept.audio)
             } else {
                 guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                    DebugLog.shared.write("recording", "Recording failed to start: microphone access denied")
                     return show(.problem(String(localized: "Reprise needs microphone access")), for: .seconds(6))
                 }
                 recording = try store.create(app: app, at: .now)
@@ -169,6 +181,7 @@ enum IslandState: Equatable {
                         let message = error.localizedDescription
                         Task { @MainActor in
                             log.error("The screen recording stopped: \(message, privacy: .public)")
+                            DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
                             self?.show(.problem(String(localized: "Recording without the screen: \(message)")), for: .seconds(8))
                         }
                     }
@@ -188,14 +201,19 @@ enum IslandState: Equatable {
             }
             session = Session(recording: recording, audio: audio, screen: screen)
             log.notice("Recording started: \(recording.id, privacy: .public), screen: \(screen != nil)")
+            DebugLog.shared.write("recording", "Recording started: \(recording.id), screen: \(screen != nil)")
             if recording.hasVideo { store.save(recording) }
             pillHidden = !UserDefaults.standard.bool(forKey: "showRecordingPill")
             pillHidden ? show(.recording, for: .seconds(2)) : show(.recording)
-            if let screenProblem { show(.problem(screenProblem), for: .seconds(8)) }
+            if let screenProblem {
+                DebugLog.shared.write("recording", "Screen capture unavailable for \(recording.id): \(screenProblem)")
+                show(.problem(screenProblem), for: .seconds(8))
+            }
             Task { await watch(recording.id, audio) }
             if let app, !detector.active.contains(app) { stop() } // the call ended while starting
         } catch {
             log.error("Recording failed to start: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("recording", "Recording failed to start: \(error.localizedDescription)")
             show(.problem(error.localizedDescription), for: .seconds(6))
         }
     }
@@ -231,13 +249,16 @@ enum IslandState: Equatable {
                 : nil
             if let problem, problem != shown {
                 log.notice("Warned: \(problem, privacy: .public)")
+                DebugLog.shared.write("recording", "Recording \(id) warning: \(problem)")
                 show(.problem(problem), for: .seconds(8))
             }
             shown = problem
             if stalled, !diskFull { // a new microphone wouldn't make room
                 log.notice("The recording stopped getting sound; restarting it on the current microphone")
+                DebugLog.shared.write("recording", "The recording stopped getting sound; restarting it on the current microphone")
                 do { try await Task.detached { try audio.restart() }.value } catch {
                     log.error("Restart failed: \(error.localizedDescription, privacy: .public)")
+                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.localizedDescription)")
                 }
             }
             stalledBefore = stalled
@@ -250,9 +271,11 @@ enum IslandState: Equatable {
             if quiet >= healAfter, let app = session.recording.app, MeetingDetector.isPlaying(app) {
                 healAfter = quiet * 2
                 log.notice("No sound from the other side for \(Int(quiet))s while \(app.id, privacy: .public) plays; restarting the capture")
+                DebugLog.shared.write("recording", "No sound from the other side for \(Int(quiet))s while \(app.id) plays; restarting the capture")
                 let processes = tapped(app)
                 do { try await Task.detached { try audio.restart(processes: processes) }.value } catch {
                     log.error("Restart failed: \(error.localizedDescription, privacy: .public)")
+                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.localizedDescription)")
                 }
             }
         }
@@ -280,19 +303,27 @@ enum IslandState: Equatable {
 
     /// Starts capturing as the prompt shows, so Record keeps the call from its first second.
     private func startPreroll(_ app: MeetingApp) {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            DebugLog.shared.write("recording", "Early capture skipped for \(app.id): microphone access unavailable")
+            return
+        }
         prerolling = Task {
-            guard let recording = try? store.create(app: app, at: .now) else { return }
-            let audio = recorder(for: recording)
-            guard (try? await Task.detached { try audio.start() }.value) != nil else {
-                try? FileManager.default.removeItem(at: recording.folder)
-                return
+            do {
+                let recording = try store.create(app: app, at: .now)
+                let audio = recorder(for: recording)
+                do { try await Task.detached { try audio.start() }.value } catch {
+                    try? FileManager.default.removeItem(at: recording.folder)
+                    throw error
+                }
+                let early = Session(recording: recording, audio: audio, screen: nil)
+                DebugLog.shared.write("recording", "Early capture started: \(recording.id)")
+                // Dismissed, the call ended, or another call took the prompt while starting.
+                guard island == .prompt(app) else { return discard(early) }
+                discardPreroll() // never drop a running capture without stopping it
+                preroll = early
+            } catch {
+                DebugLog.shared.write("recording", "Early capture failed to start for \(app.id): \(error.localizedDescription)")
             }
-            let early = Session(recording: recording, audio: audio, screen: nil)
-            // Dismissed, the call ended, or another call took the prompt while starting.
-            guard island == .prompt(app) else { return discard(early) }
-            discardPreroll() // never drop a running capture without stopping it
-            preroll = early
         }
     }
 
@@ -320,6 +351,7 @@ enum IslandState: Equatable {
             try? FileManager.default.removeItem(at: folder)
         }
         log.notice("Discarded the early capture of an unanswered prompt")
+        DebugLog.shared.write("recording", "Discarded early capture: \(early.recording.id)")
     }
 
     /// Quitting while the prompt asks: the early capture goes now, not on the next launch.
@@ -328,6 +360,7 @@ enum IslandState: Equatable {
         self.preroll = nil
         preroll.audio.stop()
         try? FileManager.default.removeItem(at: preroll.recording.folder)
+        DebugLog.shared.write("recording", "Discarded early capture on quit: \(preroll.recording.id)")
     }
 
     /// The stops in progress, and the calls being added from files, so quitting can wait until the
@@ -344,6 +377,7 @@ enum IslandState: Equatable {
     /// Stops at once; the files are finished in `stopping`.
     private func stop() {
         guard let session else { return }
+        DebugLog.shared.write("recording", "Recording stop requested: \(session.recording.id)")
         self.session = nil
         saving.insert(session.recording.id)
         // Ends after the stops before it too: the call that ended a moment ago may still be saving.
@@ -369,13 +403,14 @@ enum IslandState: Equatable {
         saving.remove(recording.id) // with the save, so the library opens it as done, with its player
         store.trashOldScreens()
         log.notice("Recording saved: \(recording.id, privacy: .public), \(Int(recording.duration))s")
+        DebugLog.shared.write("recording", "Recording saved: \(recording.id), \(recording.duration)s")
         switch island {
         case .prompt: break // the next call's prompt still waits for an answer
         default: show(.saved(recording), for: .seconds(5))
         }
         DriveUploads.shared.retryPending()
         if shouldAskForName,
-                  let title = await names.ask(title: recording.title), !title.isEmpty {
+                  let title = await names.ask(title: recording.title, recordingID: recording.id), !title.isEmpty {
             rename(recording, to: title)
         }
         guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
@@ -416,16 +451,24 @@ enum IslandState: Equatable {
     /// for three times as long. Waiting for it (a trim, a transcription asked for) raises it.
     /// `then`: once it's done, at default priority. Not by waiting for it, which would raise it.
     private func cancelEcho(in recording: Recording, then done: @escaping () -> Void) {
-        guard let sides = recording.sides else { return done() }
         let id = recording.id
+        guard let sides = recording.sides else {
+            DebugLog.shared.write("echo", "Echo cancellation skipped for \(id): separate tracks unavailable")
+            return done()
+        }
         echoes[id] = Task(priority: .background) {
             let started = ContinuousClock.now
+            DebugLog.shared.write("echo", "Echo cancellation started for \(id)")
             do {
                 if let recorded = try await Task.detached(priority: .background, operation: { try EchoCanceller.clean(sides[0], against: sides[1]) }).value {
                     log.notice("Took the others' echo out of your side of \(id, privacy: .public) in \(ContinuousClock.now - started); as recorded, it's at \(recorded.path, privacy: .public)")
+                    DebugLog.shared.write("echo", "Took the others' echo out of your side of \(id) in \(ContinuousClock.now - started); as recorded, it's at \(recorded.path)")
+                } else {
+                    DebugLog.shared.write("echo", "Echo cancellation finished for \(id) in \(ContinuousClock.now - started): no echo detected")
                 }
             } catch {
                 log.error("Couldn't clean your side of the echo: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("echo", "Couldn't clean your side of the echo for \(id): \(error.localizedDescription)")
             }
             Task(priority: .medium) {
                 done()
@@ -447,6 +490,7 @@ enum IslandState: Equatable {
         self.session?.recording.marks = (session.recording.marks ?? []) + [at]
         store.save(self.session!.recording) // kept even if Reprise quits mid-call
         log.notice("Marked \(Int(at))s")
+        DebugLog.shared.write("recording", "Marked \(Int(at))s")
         show(.marked(at), for: .seconds(1.5))
     }
 
@@ -459,7 +503,12 @@ enum IslandState: Equatable {
         Task { session == nil ? await record() : await stopRecording() }
     }
 
-    func dismissPrompt() { show(.hidden) }
+    func dismissPrompt() {
+        if case .prompt(let app) = island {
+            DebugLog.shared.write("prompt", "Record prompt answered for \(app.id): ignore")
+        }
+        show(.hidden)
+    }
 
     func hidePill() {
         pillHidden = true
@@ -490,7 +539,11 @@ enum IslandState: Equatable {
     private func show(_ state: IslandState, for duration: Duration? = nil) {
         islandTimeout?.cancel()
         island = state
-        if case .prompt = state { names.keepDefaults() }
+        if case .prompt(let app) = state {
+            promptAccepted = false
+            DebugLog.shared.write("prompt", "Record prompt shown for \(app.id), rule: \(app.rule.rawValue)")
+            names.keepDefaults()
+        }
         // The panel never takes focus, so VoiceOver wouldn't notice it.
         let spoken: String? = switch state {
         case .prompt(let app): String(localized: "\(app.name): Record this call?")
@@ -505,7 +558,11 @@ enum IslandState: Equatable {
         guard let duration else { return }
         islandTimeout = Task {
             try? await Task.sleep(for: duration)
-            if !Task.isCancelled { island = session == nil || pillHidden ? .hidden : .recording }
+            guard !Task.isCancelled else { return }
+            if case .prompt(let app) = island, !promptAccepted {
+                DebugLog.shared.write("prompt", "Record prompt ignored for \(app.id): timed out")
+            }
+            island = session == nil || pillHidden ? .hidden : .recording
         }
     }
 
@@ -557,6 +614,7 @@ enum IslandState: Equatable {
         do {
             let trashed = try await store.trim(recording, to: range)
             log.notice("Trimmed \(recording.id, privacy: .public) to \(range.lowerBound)...\(range.upperBound)")
+            DebugLog.shared.write("recording", "Trimmed \(recording.id) to \(range.lowerBound)...\(range.upperBound)")
             guard let trashed else { return }
             undo?.registerUndo(withTarget: self) { model in
                 let files = FileManager.default
@@ -568,6 +626,7 @@ enum IslandState: Equatable {
             undo?.setActionName(String(localized: "Trim"))
         } catch {
             log.error("Couldn't trim: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("recording", "Couldn't trim: \(error.localizedDescription)")
             show(.problem(String(localized: "Couldn't trim the call: \(error.localizedDescription)")), for: .seconds(6))
         }
     }
@@ -608,9 +667,11 @@ enum IslandState: Equatable {
             store.save(recording)
             saving.remove(recording.id)
             log.notice("Added \(recording.id, privacy: .public) from a file, \(Int(recording.duration))s")
+            DebugLog.shared.write("recording", "Added \(recording.id) from a file, \(Int(recording.duration))s")
             if transcribing || UserDefaults.standard.bool(forKey: TranscriptionSettings.autoKey) { transcribe(recording) }
         } catch {
             log.error("Couldn't add a file: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("recording", "Couldn't add a file: \(error.localizedDescription)")
             if let added {
                 try? FileManager.default.removeItem(at: added.folder) // only what was copied in
                 saving.remove(added.id)
@@ -641,6 +702,7 @@ enum IslandState: Equatable {
         let report: @Sendable (Double) async -> Void = { value in await MainActor.run { self.transcribing[recording.id] = value } }
         Task {
             await echoes[recording.id]?.value // your side is being cleaned of the echo
+            DebugLog.shared.write("transcription", "Transcription started for \(recording.id)")
             do {
                 // With each side in a file of its own, the transcript knows who said what, and when;
                 // without, only a service that tells voices apart does.
@@ -660,8 +722,12 @@ enum IslandState: Equatable {
                     try? FileManager.default.removeItem(at: recording.segmentsURL) // an earlier one would no longer match the text
                     try text.write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
                 }
+                DebugLog.shared.write("transcription", "Transcription completed for \(recording.id)")
             } catch {
                 transcriptionErrors[recording.id] = error.localizedDescription
+                // A transcription server can echo credentials in its error text.
+                let failure = error as NSError
+                DebugLog.shared.write("transcription", "Transcription failed for \(recording.id): \(failure.domain) (\(failure.code))")
             }
             transcribing[recording.id] = nil
             store.save(store.recordings.first { $0.id == recording.id } ?? recording) // nudge observers
@@ -679,16 +745,19 @@ enum Shortcut {
 
     @concurrent static func runAfterCall(in folder: URL) async {
         guard let name = UserDefaults.standard.string(forKey: key), !name.isEmpty else { return }
+        DebugLog.shared.write("shortcut", "Shortcut \(name) started for \(folder.lastPathComponent)")
         await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
             let run = Process()
             run.executableURL = URL(filePath: "/usr/bin/shortcuts")
             run.arguments = ["run", name, "--input-path", folder.path]
             run.terminationHandler = { run in
                 log.notice("Shortcut after the call ended with \(run.terminationStatus)")
+                DebugLog.shared.write("shortcut", "Shortcut \(name) finished for \(folder.lastPathComponent), exit status \(run.terminationStatus)")
                 finished.resume()
             }
             do { try run.run() } catch {
                 log.error("Shortcut after the call didn't start: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("shortcut", "Shortcut \(name) failed to start for \(folder.lastPathComponent): \(error.localizedDescription)")
                 finished.resume()
             }
         }

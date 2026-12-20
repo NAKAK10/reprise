@@ -4,15 +4,16 @@ import SwiftUI
 @Observable final class CallNamePrompts {
     static let key = "askNameAfterCall"
 
-    private var pending: [(title: String, answer: CheckedContinuation<String?, Never>)] = []
+    private var pending: [(title: String, recordingID: Recording.ID, answer: CheckedContinuation<String?, Never>)] = []
     private var panel: CallNamePanel?
 
     var isPending: Bool { panel != nil || !pending.isEmpty }
 
-    func ask(title: String) async -> String? {
+    func ask(title: String, recordingID: Recording.ID) async -> String? {
         await withCheckedContinuation { answer in
-            pending.append((title, answer))
+            pending.append((title, recordingID, answer))
             log.notice("Call naming prompt queued for default title \(title, privacy: .public)")
+            DebugLog.shared.write("naming", "Call naming prompt queued for \(recordingID)")
             showNext()
         }
     }
@@ -23,6 +24,7 @@ import SwiftUI
         panel?.close()
         for prompt in queued {
             log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
+            DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): kept default title")
             prompt.answer.resume(returning: nil)
         }
     }
@@ -33,8 +35,10 @@ import SwiftUI
         let next = CallNamePanel(title: prompt.title) { [weak self] title in
             if let title, !title.isEmpty, title != prompt.title {
                 log.notice("Call naming prompt resolved: entered title \(title, privacy: .public) for default \(prompt.title, privacy: .public)")
+                DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): renamed")
             } else {
                 log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
+                DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): kept default title")
             }
             prompt.answer.resume(returning: title)
             self?.panel = nil
@@ -43,6 +47,7 @@ import SwiftUI
         panel = next
         next.present()
         log.notice("Call naming prompt shown with default title \(prompt.title, privacy: .public)")
+        DebugLog.shared.write("naming", "Call naming prompt shown for \(prompt.recordingID)")
     }
 }
 

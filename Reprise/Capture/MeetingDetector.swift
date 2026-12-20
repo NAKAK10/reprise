@@ -254,6 +254,7 @@ extension MeetingApp {
 
     /// Core Audio calls back when any app starts or stops audio, so between calls Reprise does no work.
     func start() {
+        DebugLog.shared.write("call", "Starting call detection")
         listen(.system, kAudioHardwarePropertyProcessObjectList)
         listen(.system, kAudioHardwarePropertyDevices)
         tick()
@@ -261,8 +262,11 @@ extension MeetingApp {
 
     private func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        AudioObjectAddPropertyListenerBlock(object, &address, .main) { [weak self] _, _ in
+        let status = AudioObjectAddPropertyListenerBlock(object, &address, .main) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.tick(object) }
+        }
+        if status != noErr {
+            DebugLog.shared.write("call", "Call detection listener failed for audio object \(object), selector \(selector): OSStatus \(status)")
         }
     }
 

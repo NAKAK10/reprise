@@ -173,6 +173,7 @@ enum CalendarEvents {
                 UserDefaults.standard.set(ids, forKey: Self.indexedKey)
             } catch {
                 log.error("Spotlight didn't take the calls: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("library", "Spotlight didn't take the calls: \(error.localizedDescription)")
             }
         }
     }
@@ -273,7 +274,12 @@ enum CalendarEvents {
     func save(_ recording: Recording) {
         transcripts.removeValue(forKey: recording.id) // saved after a transcript is written
         phrases.removeValue(forKey: recording.id)
-        guard (try? Self.write(recording, into: recording.folder)) != nil else { return }
+        do {
+            try Self.write(recording, into: recording.folder)
+        } catch {
+            DebugLog.shared.write("library", "Recording metadata save failed for \(recording.id): \(error.localizedDescription)")
+            return
+        }
         if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
             recordings[index] = recording
         } else {
@@ -398,11 +404,21 @@ enum CalendarEvents {
         var recording = recording
         // Before the mix's stream goes: while that's there, the next launch repairs the sides too.
         for track in recording.tracks where FileManager.default.fileExists(atPath: track.partial.path) {
-            if (try? await Self.remux(track.partial, to: track.final)) != nil { try? FileManager.default.removeItem(at: track.partial) }
+            do {
+                try await Self.remux(track.partial, to: track.final)
+                try? FileManager.default.removeItem(at: track.partial)
+            } catch {
+                DebugLog.shared.write("library", "Could not finalize \(track.partial.lastPathComponent) for \(recording.id): \(error.localizedDescription)")
+            }
         }
         var remuxed = false
         if FileManager.default.fileExists(atPath: recording.partialAudioURL.path) {
-            remuxed = (try? await Self.remux(recording.partialAudioURL, to: recording.finalAudioURL)) != nil
+            do {
+                try await Self.remux(recording.partialAudioURL, to: recording.finalAudioURL)
+                remuxed = true
+            } catch {
+                DebugLog.shared.write("library", "Could not finalize audio for \(recording.id): \(error.localizedDescription)")
+            }
         }
         if recording.hasVideo {
             let sound = remuxed ? recording.finalAudioURL : recording.audioURL
@@ -413,6 +429,7 @@ enum CalendarEvents {
             // instead of a silent movie. The movie stays in the folder.
             if !merged {
                 log.error("The movie couldn't get the call's sound; the library plays the audio instead")
+                DebugLog.shared.write("library", "Could not add the call audio to the movie for \(recording.id); playback will use the audio file")
                 recording.hasVideo = false
             }
         }
@@ -498,6 +515,7 @@ enum CalendarEvents {
         for var recording in recordings where recording.startedAt < cutoff && FileManager.default.fileExists(atPath: recording.videoURL.path) {
             guard (try? FileManager.default.trashItem(at: recording.videoURL, resultingItemURL: nil)) != nil else { continue }
             log.notice("Moved the screen recording of \(recording.id, privacy: .public) to the Trash")
+            DebugLog.shared.write("library", "Moved the screen recording of \(recording.id) to the Trash")
             recording.hasVideo = false
             save(recording)
         }

@@ -11,8 +11,10 @@
 		100CA0E03F982E94E1F6946E /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438CB871386C50B0A6B135BA /* ShareViewController.swift */; };
 		102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D7A97E0A178B23A70E2B81 /* DriveTests.swift */; };
 		143221A29DFBC07423A16777 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D223B7738F8D7E2EEB012EA /* Intents.swift */; };
+		15186DE46E59593EB2169A68 /* DebugLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */; };
 		1CE545A320AE352B0E9F0BF4 /* LibraryPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81DADD6DFBE031848E2C7386 /* LibraryPath.swift */; };
 		32C5A72F0C71A1F05F6A5260 /* CallNamePromptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7254F43FA5932C0E6BA997D7 /* CallNamePromptTests.swift */; };
+		32F9B70AB5E1A937CD2A474A /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E579EB008204A0C34306DC93 /* DebugLog.swift */; };
 		33A081B7DA3D70FBF24411CE /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8E81ABB7728C79F330920819 /* AppIcon.icon */; };
 		3C92ED9F2027E97EE51E2761 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28571E0825C5C03BFAA9CA6F /* Updater.swift */; };
 		3E82EEAEE21370F021C34E53 /* DriveOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F1C6956EB320A5F7D1E0C5 /* DriveOAuth.swift */; };
@@ -135,6 +137,8 @@
 		C9AD6010098E5D8266CC5E5D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CA49747C7F467D90DE80AC2A /* RecordingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStore.swift; sourceTree = "<group>"; };
 		CCB88BA6CED02E9A036994DC /* CoreAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAudio.swift; sourceTree = "<group>"; };
+		CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogTests.swift; sourceTree = "<group>"; };
+		E579EB008204A0C34306DC93 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
 		E82B82F32217F8270628030C /* RecordingControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingControl.swift; sourceTree = "<group>"; };
 		E82CE4AFB2ECB01BB6C1618C /* Reprise.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Reprise.entitlements; sourceTree = "<group>"; };
 		EC49C9C574B9EDCD3B3B6CA0 /* Transcriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transcriber.swift; sourceTree = "<group>"; };
@@ -157,6 +161,7 @@
 			isa = PBXGroup;
 			children = (
 				7254F43FA5932C0E6BA997D7 /* CallNamePromptTests.swift */,
+				CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */,
 				92D7A97E0A178B23A70E2B81 /* DriveTests.swift */,
 				89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */,
 				C8CE99097E36215A297E2A71 /* RepriseTests.swift */,
@@ -298,6 +303,7 @@
 			isa = PBXGroup;
 			children = (
 				930066FC9B07075718F9F50C /* AppModel.swift */,
+				E579EB008204A0C34306DC93 /* DebugLog.swift */,
 				C6B032CD642845CDF71426E4 /* DebugSnapshots.swift */,
 				1D223B7738F8D7E2EEB012EA /* Intents.swift */,
 				E82B82F32217F8270628030C /* RecordingControl.swift */,
@@ -477,6 +483,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				32C5A72F0C71A1F05F6A5260 /* CallNamePromptTests.swift in Sources */,
+				15186DE46E59593EB2169A68 /* DebugLogTests.swift in Sources */,
 				102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */,
 				E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */,
 				0CCD77FB1BC66CB469641CC4 /* RepriseTests.swift in Sources */,
@@ -499,6 +506,7 @@
 				823A46C262162C27111ED865 /* AudioRecorder.swift in Sources */,
 				8BF78EF1EB1F59ABC1E1A310 /* CallNamePanel.swift in Sources */,
 				F8BC91208B0BF63DB91862A3 /* CoreAudio.swift in Sources */,
+				32F9B70AB5E1A937CD2A474A /* DebugLog.swift in Sources */,
 				AEBA9355CB7CB56FE35F41E7 /* DebugSnapshots.swift in Sources */,
 				7F762F84141C3ACD31A87D42 /* DriveAPI.swift in Sources */,
 				3E82EEAEE21370F021C34E53 /* DriveOAuth.swift in Sources */,

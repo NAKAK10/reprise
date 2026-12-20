@@ -332,6 +332,7 @@ nonisolated enum Transcriber {
         let (data, response) = try await session.upload(for: request, fromFile: body)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
+            DebugLog.shared.write("transcription", "Service returned HTTP \(status) for format \(format.rawValue)")
             // A service that can't time its text or tell voices apart turns the format down as a bad request.
             if format != .text, [400, 422].contains(status) {
                 // Remembered only when it's the format the service turned down: a bad request for

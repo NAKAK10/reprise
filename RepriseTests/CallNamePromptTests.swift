@@ -6,12 +6,12 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func selectsTheTitleAndPromptsInOrder() async throws {
         let prompts = CallNamePrompts()
         defer { prompts.keepDefaults() }
-        let first = Task { await prompts.ask(title: "Zoom call") }
+        let first = Task { await prompts.ask(title: "Zoom call", recordingID: "first") }
         while !prompts.isPending {
             try Task.checkCancellation()
             await Task.yield()
         }
-        let second = Task { await prompts.ask(title: "Calendar event") }
+        let second = Task { await prompts.ask(title: "Calendar event", recordingID: "second") }
         let panel = try #require(NSApp.keyWindow as? NSPanel)
         let field = try #require(panel.initialFirstResponder as? NSTextField)
         let editor = try #require(field.currentEditor() as? NSTextView)

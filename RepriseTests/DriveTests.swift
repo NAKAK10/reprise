@@ -14,6 +14,16 @@ import Testing
         #expect(DriveAPI.pathComponents(" / ") == [])
     }
 
+    @Test func debugErrorsExcludeUntrustedOAuthDetails() {
+        let detail = "auth-code=synthetic-secret"
+        let response = DriveHTTPError(status: 400, reason: detail)
+        #expect(DriveHTTPError.debugMessage(for: response) == "HTTP 400")
+        #expect(DriveHTTPError.debugMessage(for: DriveHTTPError(status: 400, reason: "invalid_grant")) == "HTTP 400 (invalid_grant)")
+
+        let transportError = URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: detail])
+        #expect(!DriveHTTPError.debugMessage(for: transportError).contains(detail))
+    }
+
     @Test(.timeLimit(.minutes(1))) func loopbackRejectsWrongStateBeforeAcceptingCode() async throws {
         let callback = try DriveCallback(state: "expected")
         defer { callback.close() }

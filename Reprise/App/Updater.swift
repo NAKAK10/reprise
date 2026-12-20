@@ -45,6 +45,7 @@ import Security
             state = release.isNewer(than: Self.current) ? .available(release) : quietly ? state : .upToDate
         } catch {
             log.error("Update check failed: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("update", "Update check failed: \(error.localizedDescription)")
             if !quietly { state = .failed(error.localizedDescription, nil) }
         }
     }
@@ -66,9 +67,11 @@ import Security
                 guard AppModel.shared.session == nil else { throw Failure("Finish the recording, then install the update.") }
                 _ = try FileManager.default.replaceItemAt(Bundle.main.bundleURL, withItemAt: app)
                 log.notice("Updated to \(release.version, privacy: .public), relaunching")
+                DebugLog.shared.write("update", "Updated to \(release.version), relaunching")
                 relaunch()
             } catch {
                 log.error("Update failed: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("update", "Update failed: \(error.localizedDescription)")
                 state = .failed(error.localizedDescription, release)
             }
         }
