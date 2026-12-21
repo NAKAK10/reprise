@@ -1,10 +1,11 @@
 import AppKit
 import CoreAudio
+import CoreGraphics
 
 struct MeetingApp: Hashable, Codable, Identifiable, Sendable {
     let id: String // bundle ID of the app the user sees
     let name: String
-    /// A web call's tab title: it finds the call's window, and Meet's names the meeting. Not saved.
+    /// The call's tab or window title, kept only in memory.
     var page: String? = nil
 
     private enum CodingKeys: CodingKey { case id, name }
@@ -120,7 +121,7 @@ struct MeetingApp: Hashable, Codable, Identifiable, Sendable {
     }
 }
 
-/// Web calls: which site in the browser has the call, so it's "Google Meet", not "Google Chrome".
+/// The site and title of a call, from its browser tab or native window.
 extension MeetingApp {
     /// By host, subdomains included.
     private static let callSites = [
@@ -151,21 +152,79 @@ extension MeetingApp {
         return nil
     }
 
-    /// The meeting's name in Meet's tab title, "Meet – Weekly sync"; none while it's only the meeting's code.
-    var meeting: String? {
-        guard name == "Google Meet", let page else { return nil }
-        let title = page.replacing(/^Meet\s*[–:-]\s*/, with: "").trimmingCharacters(in: .whitespaces)
-        return title.isEmpty || title == page || title.wholeMatch(of: /[a-z]{3}-[a-z]{4}-[a-z]{3}/) != nil ? nil : title
+    private static let browserTitleLabels = Set((browsers.map(\.name) + ["Mozilla Firefox", "Brave Browser", "Zen Browser"]).map { $0.lowercased() })
+    private static let genericCallTitles: Set<String> = ["meeting", "call", "phone", "会議", "ミーティング", "通話", "電話"]
+
+    private var titleLabels: Set<String> {
+        switch name {
+        case "Google Meet": ["google meet", "meet"]
+        case "Microsoft Teams": ["microsoft teams", "teams"]
+        case "Zoom": ["zoom", "zoom workplace", "zoom meeting", "zoom meetings", "zoomミーティング", "zoom ミーティング"]
+        default: [name.lowercased()]
+        }
+    }
+
+    private func specificTitle(_ candidate: String) -> String? {
+        let title = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = title.lowercased()
+        guard !title.isEmpty, !titleLabels.contains(label), !Self.genericCallTitles.contains(label) else { return nil }
+        return title
+    }
+
+    var provisionalTitle: String? {
+        guard let page else { return nil }
+        guard isBrowser else { return specificTitle(page) }
+
+        var title = page.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = Self.removingTitleSuffix(from: title, labels: Self.browserTitleLabels)
+        title = Self.removingTitleSuffix(from: title, labels: titleLabels)
+        if name == "Google Meet" {
+            title = title.replacing(/^Meet\s*[-–—:]\s*/, with: "")
+            if title.wholeMatch(of: /[a-zA-Z]{3}-[a-zA-Z]{4}-[a-zA-Z]{3}/) != nil { return nil }
+        }
+        return specificTitle(title)
+    }
+
+    private static func removingTitleSuffix(from title: String, labels: Set<String>) -> String {
+        guard let separator = title.matches(of: /\s+[-–—|]\s+/).last,
+              labels.contains(title[separator.range.upperBound...].lowercased()) else { return title }
+        return String(title[..<separator.range.lowerBound])
+    }
+
+    func bestWindowTitle(in titles: [String]) -> String? {
+        titles.compactMap(specificTitle).max { $0.count < $1.count }
+    }
+
+    private func windowTitles() -> [String] {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier))
+        // Window names can be absent without Screen Recording access.
+        guard !pids.isEmpty,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+        return windows.compactMap { window in
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  window[kCGWindowLayer as String] as? Int == 0 else { return nil }
+            return window[kCGWindowName as String] as? String
+        }
     }
 
     /// Firefox and Zen have no tabs in AppleScript: asked anyway, macOS would ask the user for nothing.
     private static let tabless: Set = ["org.mozilla.firefox", "app.zen-browser.zen"]
 
-    /// The browser under the name of the call site open in it; itself for other apps, a browser
-    /// with no call site in front, or one Reprise may not ask.
+    /// A browser call takes its site's name; a native call gets its best visible window title.
     func namedAfterCallSite() async -> MeetingApp {
-        guard isBrowser, !Self.tabless.contains(id), let site = Self.callSite(in: await Self.frontTabs(of: id)) else { return self }
-        return MeetingApp(id: id, name: site.name, page: site.title)
+        if isBrowser {
+            guard !Self.tabless.contains(id), let site = Self.callSite(in: await Self.frontTabs(of: id)) else { return self }
+            return MeetingApp(id: id, name: site.name, page: site.title)
+        }
+        var app = self
+        app.page = bestWindowTitle(in: windowTitles())
+        if let title = app.page {
+            DebugLog.shared.write("call", "Window title for \(id): \(title)")
+        } else {
+            DebugLog.shared.write("call", "No specific window title for \(id)")
+        }
+        return app
     }
 
     /// Whether Reprise may ask `browser` over Apple Events. Not asked yet: macOS asks the user now, in

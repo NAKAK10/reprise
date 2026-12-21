@@ -35,10 +35,50 @@ import Testing
         #expect(MeetingApp.callSite(in: [("missing value", ""), ("https://notzoom.us/", ""), ("https://google.com/meet", "")]) == nil)
     }
 
-    @Test(arguments: [("Meet – Weekly sync", "Weekly sync"), ("Meet - abc-defg-hij", nil), ("Meet", nil), ("Google Meet", nil)])
-    func namesTheMeetFromItsTab(page: String, meeting: String?) {
-        #expect(MeetingApp(id: "com.google.Chrome", name: "Google Meet", page: page).meeting == meeting)
-        #expect(MeetingApp(id: "com.google.Chrome", name: "Zoom", page: page).meeting == nil)
+    @Test(arguments: [
+        ("https://meet.google.com/abc-defg-hij", "Meet – Weekly sync", "Weekly sync"),
+        ("https://meet.google.com/abc-defg-hij", "Weekly sync - Google Meet", "Weekly sync"),
+        ("https://meet.google.com/abc-defg-hij", "Meet - abc-defg-hij", nil),
+        ("https://meet.google.com/abc-defg-hij", "abc-defg-hij", nil),
+        ("https://meet.google.com/abc-defg-hij", "Meet", nil),
+        ("https://meet.google.com/abc-defg-hij", "Google Meet", nil),
+        ("https://zoom.us/wc/123/join", "Weekly sync - Zoom", "Weekly sync"),
+        ("https://zoom.us/wc/123/join", "Weekly sync | Zoom", "Weekly sync"),
+        ("https://zoom.us/wc/123/join", "Weekly sync - Zoom - Google Chrome", "Weekly sync"),
+        ("https://zoom.us/wc/123/join", "Zoomミーティング", nil),
+        ("https://zoom.us/wc/123/join", "Zoom", nil),
+        ("https://teams.microsoft.com/", "Weekly sync | Microsoft Teams", "Weekly sync"),
+        ("https://teams.microsoft.com/", "Microsoft Teams", nil),
+        ("https://teams.microsoft.com/", "Teams", nil),
+        ("https://teams.microsoft.com/", "会議 | Microsoft Teams", nil),
+        ("https://example.webex.com/", "Weekly sync - Webex - Safari", "Weekly sync"),
+        ("https://meet.jit.si/weekly", "Weekly sync — Jitsi Meet — Mozilla Firefox", "Weekly sync"),
+        ("https://app.slack.com/", "Weekly sync | Slack - Microsoft Edge", "Weekly sync"),
+        ("https://discord.com/", "Weekly sync", "Weekly sync"),
+        ("https://facetime.apple.com/", "FaceTime", nil),
+        ("https://whereby.com/weekly", "ミーティング", nil),
+        ("https://app.chime.aws/", "Weekly sync | Amazon Chime", "Weekly sync"),
+    ] as [(String, String, String?)])
+    func namesWebCallsFromTheirTabs(url: String, page: String, title: String?) throws {
+        let site = try #require(MeetingApp.callSite(in: [(url, page)]))
+        #expect(MeetingApp(id: "com.google.Chrome", name: site.name, page: site.title).provisionalTitle == title)
+    }
+
+    @Test(arguments: [
+        (["Zoom Workplace", "Zoom Meeting", "  Weekly sync  ", "Sync"], "Weekly sync"),
+        (["Zoom Workplace", "Zoom Meeting", "Zoomミーティング", "Zoom", "Meeting", "Call", "通話", " \n"], nil),
+        ([], nil),
+    ] as [([String], String?)])
+    func selectsTheMostSpecificWindowTitle(windows: [String], title: String?) {
+        let zoom = MeetingApp(id: "us.zoom.xos", name: "Zoom")
+        #expect(zoom.bestWindowTitle(in: windows) == title)
+    }
+
+    @Test func keepsTheCallPageOutOfSavedMetadata() throws {
+        let app = MeetingApp(id: "us.zoom.xos", name: "Zoom", page: "Weekly sync")
+        let decoded = try JSONDecoder().decode(MeetingApp.self, from: JSONEncoder().encode(app))
+        #expect(decoded.id == app.id && decoded.name == app.name)
+        #expect(decoded.page == nil)
     }
 
     /// A call in `avconferenced` is FaceTime's when it's in front or open alone, else the Phone's.
@@ -394,6 +434,15 @@ struct TranscriptionServiceTests {
         #expect(first.id != second.id)
     }
 
+    @Test(arguments: ["Weekly sync", "Zoom Meeting", nil] as [String?])
+    func namesACallWithoutACalendarEvent(page: String?) throws {
+        let app = MeetingApp(id: "us.zoom.xos", name: "Zoom", page: page)
+        let recording = try store.create(app: app, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        let title = page == "Weekly sync" ? "Weekly sync" : String(localized: "\(app.name) call")
+        #expect(recording.title == title)
+    }
+
     @Test func chosenTitleMovesTheCallWithASanitizedUniqueID() throws {
         let files = FileManager.default
         let app = MeetingApp(id: "com.google.Chrome", name: "Google Meet")
@@ -443,6 +492,7 @@ struct TranscriptionServiceTests {
         defer { try? FileManager.default.removeItem(at: recording.folder) }
         store.save(recording)
         let title = app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
+        #expect(recording.title == title)
 
         let named = store.moveFolder(of: recording, named: title)
         defer { try? FileManager.default.removeItem(at: named.folder) }

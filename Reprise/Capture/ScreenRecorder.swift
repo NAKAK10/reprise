@@ -31,7 +31,8 @@ nonisolated final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelega
         let area = { (rect: CGRect) in rect.isNull ? 0 : rect.width * rect.height }
         let appWindows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == app?.id }
         // A browser's window is titled after its tab in front: the call's, when it's on.
-        let callWindow = appWindows.first { window in app?.page.map { !$0.isEmpty && window.title?.contains($0) == true } == true }
+        let tabTitle = await MainActor.run { app?.isBrowser == true ? app?.page : nil }
+        let callWindow = appWindows.first { window in tabTitle.map { !$0.isEmpty && window.title?.contains($0) == true } == true }
             ?? appWindows.max { area($0.frame) < area($1.frame) }
         let underCall = callWindow.flatMap { window in
             content.displays.max { area($0.frame.intersection(window.frame)) < area($1.frame.intersection(window.frame)) }

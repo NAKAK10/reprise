@@ -211,7 +211,7 @@ enum CalendarEvents {
             }
         }
         let event = CalendarEvents.event(at: date)
-        let title = event?.title.flatMap { $0.isEmpty ? nil : $0 } ?? app?.meeting ?? Self.genericTitle(for: app)
+        let title = event?.title.flatMap { $0.isEmpty ? nil : $0 } ?? app?.provisionalTitle ?? Self.genericTitle(for: app)
         let participants = event.map(CalendarEvents.participants)
         return Recording(id: id, title: title, app: app, startedAt: date, duration: 0, hasVideo: false,
                          participants: participants?.isEmpty == false ? participants : nil)
