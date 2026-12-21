@@ -525,6 +525,117 @@ struct TranscriptionServiceTests {
         #expect(saved.title == "Interview" && saved.favorite == true)
     }
 
+    @Test func finalizeTrimsTheMixMarksAndTranscript() async throws {
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.duration = 22
+        recording.marks = [3, 12.5, 18]
+        try quietEnds(into: recording.finalAudioURL)
+        let original = try await AVURLAsset(url: recording.finalAudioURL).load(.duration).seconds
+        let transcript = Transcript(segments: [
+            .init(speaker: nil, start: 2, end: 3, text: "Before"),
+            .init(speaker: "you", start: 6, end: 8, text: "First"),
+            .init(speaker: "them", start: 15, end: 17, text: "Last"),
+        ])
+        try JSONEncoder().encode(transcript).write(to: recording.segmentsURL)
+        try transcript.text.write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+        store.save(recording)
+
+        let cut = await store.finalize(recording)
+        let length = try await AVURLAsset(url: cut.finalAudioURL).load(.duration).seconds
+        #expect(abs(original - 22) < 0.05)
+        #expect(length < original && abs(length - 9) < 0.12)
+        #expect(abs(cut.duration - length) < 0.05)
+        let marks = try #require(cut.marks)
+        #expect(marks.count == 1)
+        #expect(abs(try #require(marks.first) - 5.5) < 0.12)
+        let kept = try #require(store.phrases(of: cut))
+        #expect(kept.segments.map(\.text) == ["First", "Last"])
+        #expect(kept.segments.first?.start == 0)
+        #expect(abs(try #require(kept.segments.last?.end) - cut.duration) < 0.001)
+        #expect(store.transcript(of: cut) == kept.text)
+        store.reload()
+        #expect(store.recordings.first { $0.id == cut.id }?.marks == marks)
+    }
+
+    @Test(arguments: [3.0, 8.0]) func finalizeTrimsTheRemuxedMixSidesAndScreen(movieStart: Double) async throws {
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.hasVideo = true
+        recording.movieStart = movieStart
+        try quietEnds(into: recording.partialAudioURL)
+        try quietEnds(into: recording.tracks[0].partial)
+        try quietEnds(into: recording.losslessTracks[1])
+        try await writeScreen(into: recording.videoURL, seconds: 22 - Int(movieStart))
+        store.save(recording)
+
+        let cut = await store.finalize(recording)
+        #expect(cut.hasVideo)
+        #expect(abs(cut.duration - 9) < 0.12)
+        #expect(abs(try #require(cut.movieStart) - max(0, movieStart - 7)) < 0.12)
+        #expect(!FileManager.default.fileExists(atPath: cut.partialAudioURL.path))
+        #expect(!FileManager.default.fileExists(atPath: cut.tracks[0].partial.path))
+        for url in [cut.finalAudioURL, cut.tracks[0].final, cut.losslessTracks[1], cut.videoURL] {
+            let length = try await AVURLAsset(url: url).load(.duration).seconds
+            #expect(abs(length - cut.duration) < 0.05, "\(url.lastPathComponent): \(length)s")
+        }
+        let tracks = try await AVURLAsset(url: cut.videoURL).loadTracks(withMediaType: .audio)
+        let heard = try await #require(tracks.first).load(.timeRange)
+        #expect(heard.start == .zero && abs(heard.duration.seconds - cut.duration) < 0.05)
+        let again = await store.finalize(cut)
+        #expect(again == cut)
+    }
+
+    @Test(arguments: [false, true]) func finalizeSkipsTheWholeCutWhenAudioCannotBeRead(corruptMix: Bool) async throws {
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.duration = 22
+        recording.marks = [3, 12.5, 18]
+        try quietEnds(into: recording.finalAudioURL)
+        try quietEnds(into: recording.tracks[0].final)
+        try Data("broken".utf8).write(to: corruptMix ? recording.finalAudioURL : recording.tracks[1].final)
+        let audio = [recording.finalAudioURL] + recording.tracks.map(\.final)
+        let originals = try audio.filter { FileManager.default.fileExists(atPath: $0.path) }.map { ($0, try Data(contentsOf: $0)) }
+
+        #expect(await store.finalize(recording) == recording)
+        for (url, before) in originals {
+            #expect(try Data(contentsOf: url) == before)
+        }
+    }
+
+    @Test func finalizeKeepsATranscriptWithoutPhraseTimes() async throws {
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.duration = 22
+        try quietEnds(into: recording.finalAudioURL)
+        let transcript = "A transcript without timestamps"
+        try transcript.write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+
+        #expect(await store.finalize(recording) == recording)
+        #expect(store.transcript(of: recording) == transcript)
+        #expect(abs(try await AVURLAsset(url: recording.finalAudioURL).load(.duration).seconds - 22) < 0.05)
+    }
+
+    private func quietEnds(into url: URL) throws {
+        let rate = 48_000.0
+        let settings = url.pathExtension == "wav"
+            ? AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: true)!.settings
+            : AudioRecorder.fileSettings(rate: rate)
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let sound = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(rate))!
+        sound.frameLength = sound.frameCapacity
+        let samples = sound.floatChannelData![0]
+        for second in 0..<22 {
+            if (12..<14).contains(second) {
+                for i in 0..<Int(rate) { samples[i] = 0.3 * sin(Float(i) * 2 * .pi / 100) }
+            } else {
+                samples.update(repeating: 0, count: Int(rate))
+            }
+            try file.write(from: sound)
+        }
+        file.close()
+    }
+
     /// A folder duplicated or renamed in Finder is a recording of its own, so it plays and trashes itself.
     @Test func recordingIsItsFolder() throws {
         let recording = try store.create(app: nil, at: .now)
@@ -685,7 +796,13 @@ struct TranscriptionServiceTests {
         try file.write(from: sound)
         file.close()
 
-        let writer = try AVAssetWriter(outputURL: recording.videoURL, fileType: .mov)
+        try await writeScreen(into: recording.videoURL, seconds: 1)
+        store.save(recording)
+        return recording
+    }
+
+    private func writeScreen(into url: URL, seconds: Int) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
         let frames = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
@@ -693,14 +810,13 @@ struct TranscriptionServiceTests {
         writer.startSession(atSourceTime: .zero)
         var pixels: CVPixelBuffer?
         CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixels)
-        for frame in 0..<30 {
+        for frame in 0..<(30 * seconds) {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(10)) }
             frames.append(pixels!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
         }
         input.markAsFinished()
         await writer.finishWriting()
-        store.save(recording)
-        return recording
+        #expect(writer.status == .completed)
     }
 }
 

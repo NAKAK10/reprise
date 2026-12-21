@@ -10,6 +10,7 @@
 		0CCD77FB1BC66CB469641CC4 /* RepriseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8CE99097E36215A297E2A71 /* RepriseTests.swift */; };
 		100CA0E03F982E94E1F6946E /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438CB871386C50B0A6B135BA /* ShareViewController.swift */; };
 		102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D7A97E0A178B23A70E2B81 /* DriveTests.swift */; };
+		12491E23CD07689140A439D4 /* SilenceTrimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCB5EE70F0C9439B0B2FF8C1 /* SilenceTrimTests.swift */; };
 		143221A29DFBC07423A16777 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D223B7738F8D7E2EEB012EA /* Intents.swift */; };
 		15186DE46E59593EB2169A68 /* DebugLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */; };
 		1CE545A320AE352B0E9F0BF4 /* LibraryPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81DADD6DFBE031848E2C7386 /* LibraryPath.swift */; };
@@ -27,6 +28,7 @@
 		6D28C0B2C85A94A0BF07F57B /* PermissionGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFDF5A5F2FE8DAE08F2485C /* PermissionGuide.swift */; };
 		72B98AB439F24FAA4FFA81DF /* RecordingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82B82F32217F8270628030C /* RecordingControl.swift */; };
 		7338E93501383CEC6BE17B3C /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 892A0B78D5E7B007506D76FF /* SettingsView.swift */; };
+		7643D7D6517F9277A0DD54A4 /* SilenceTrim.swift in Sources */ = {isa = PBXBuildFile; fileRef = C280557AE8D30CA9C95CB56E /* SilenceTrim.swift */; };
 		781B3558C56B51B3FC2C62BA /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C11AE3AAEAC84F35BDD60BA8 /* AVKit.framework */; };
 		796A40F671A89D120CEDA539 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B7DEFA51BD022745B069C07 /* LibraryView.swift */; };
 		7F762F84141C3ACD31A87D42 /* DriveAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B559BAB1732E5540FB3D045D /* DriveAPI.swift */; };
@@ -130,8 +132,10 @@
 		B559BAB1732E5540FB3D045D /* DriveAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAPI.swift; sourceTree = "<group>"; };
 		B5EA41968814ACF5C3D8CFAC /* AudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRecorder.swift; sourceTree = "<group>"; };
 		B9043239B474E12ECE71F5FD /* MeetingDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingDetector.swift; sourceTree = "<group>"; };
+		BCB5EE70F0C9439B0B2FF8C1 /* SilenceTrimTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrimTests.swift; sourceTree = "<group>"; };
 		BF6805715BFAFB008B2F07E3 /* RepriseTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RepriseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C11AE3AAEAC84F35BDD60BA8 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
+		C280557AE8D30CA9C95CB56E /* SilenceTrim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilenceTrim.swift; sourceTree = "<group>"; };
 		C6B032CD642845CDF71426E4 /* DebugSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSnapshots.swift; sourceTree = "<group>"; };
 		C8CE99097E36215A297E2A71 /* RepriseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepriseTests.swift; sourceTree = "<group>"; };
 		C9AD6010098E5D8266CC5E5D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -165,6 +169,7 @@
 				92D7A97E0A178B23A70E2B81 /* DriveTests.swift */,
 				89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */,
 				C8CE99097E36215A297E2A71 /* RepriseTests.swift */,
+				BCB5EE70F0C9439B0B2FF8C1 /* SilenceTrimTests.swift */,
 			);
 			path = RepriseTests;
 			sourceTree = "<group>";
@@ -281,6 +286,7 @@
 			children = (
 				81DADD6DFBE031848E2C7386 /* LibraryPath.swift */,
 				CA49747C7F467D90DE80AC2A /* RecordingStore.swift */,
+				C280557AE8D30CA9C95CB56E /* SilenceTrim.swift */,
 			);
 			path = Library;
 			sourceTree = "<group>";
@@ -487,6 +493,7 @@
 				102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */,
 				E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */,
 				0CCD77FB1BC66CB469641CC4 /* RepriseTests.swift in Sources */,
+				12491E23CD07689140A439D4 /* SilenceTrimTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -525,6 +532,7 @@
 				F5CAC0F1C3EF214CAD305B9A /* RepriseApp.swift in Sources */,
 				AB50DEE52BBD9F8DFE9CEC9D /* ScreenRecorder.swift in Sources */,
 				7338E93501383CEC6BE17B3C /* SettingsView.swift in Sources */,
+				7643D7D6517F9277A0DD54A4 /* SilenceTrim.swift in Sources */,
 				F4917861A14FCC528E83DED7 /* Transcriber.swift in Sources */,
 				3C92ED9F2027E97EE51E2761 /* Updater.swift in Sources */,
 				AF00D98313B1887E57FD05D8 /* WelcomeView.swift in Sources */,

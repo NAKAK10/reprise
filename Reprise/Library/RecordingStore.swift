@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import CoreSpotlight
+import Darwin
 import EventKit
 
 /// One recorded call. Lives in its own folder:
@@ -447,10 +448,16 @@ enum CalendarEvents {
     /// a folder with an audio stream but no `recording.json`.
     func deleteUnanswered() {
         let files = FileManager.default
-        for folder in (try? files.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? []
-        where !files.fileExists(atPath: folder.appending(path: "recording.json").path)
-            && files.fileExists(atPath: folder.appending(path: "audio.aac").path) {
-            try? files.removeItem(at: folder)
+        for folder in (try? files.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? [] {
+            let name = folder.lastPathComponent
+            if name.hasPrefix(Self.silenceTrimPrefix),
+               UUID(uuidString: String(name.dropFirst(Self.silenceTrimPrefix.count))) != nil {
+                // A quit during the cut or just after the swap can leave a staging folder.
+                try? files.removeItem(at: folder)
+            } else if !files.fileExists(atPath: folder.appending(path: "recording.json").path),
+                      files.fileExists(atPath: folder.appending(path: "audio.aac").path) {
+                try? files.removeItem(at: folder)
+            }
         }
     }
 
@@ -477,21 +484,14 @@ enum CalendarEvents {
                 DebugLog.shared.write("library", "Could not finalize audio for \(recording.id): \(error.localizedDescription)")
             }
         }
-        if recording.hasVideo {
-            let sound = remuxed ? recording.finalAudioURL : recording.audioURL
-            let merged = if let offset = recording.movieStart {
-                (try? await Self.replaceSound(of: recording.videoURL, with: sound, from: offset)) != nil
-            } else { false }
-            // A movie that won't open, or one without the call's sound: the library plays the audio
-            // instead of a silent movie. The movie stays in the folder.
-            if !merged {
-                log.error("The movie couldn't get the call's sound; the library plays the audio instead")
-                DebugLog.shared.write("library", "Could not add the call audio to the movie for \(recording.id); playback will use the audio file")
-                recording.hasVideo = false
-            }
+        if let cut = await trimSilence(from: recording, remuxed: remuxed) {
+            recording = cut
+        } else {
+            recording.hasVideo = await finishVideo(for: recording, at: recording.videoURL,
+                                                   with: remuxed ? recording.finalAudioURL : recording.audioURL)
+            // The stream goes last: a crash before this repeats the whole repair on the next launch.
+            if remuxed { try? FileManager.default.removeItem(at: recording.partialAudioURL) }
         }
-        // The stream goes last: a crash before this repeats the whole repair on the next launch.
-        if remuxed { try? FileManager.default.removeItem(at: recording.partialAudioURL) }
         if recording.duration == 0, let seconds = try? await AVURLAsset(url: recording.audioURL).load(.duration).seconds {
             recording.duration = seconds // a recording cut short by a crash
         }
@@ -500,6 +500,110 @@ enum CalendarEvents {
         }
         save(recording)
         return recording
+    }
+
+    private static let silenceTrimPrefix = ".silence-trim-"
+
+    private func trimSilence(from recording: Recording, remuxed: Bool) async -> Recording? {
+        let files = FileManager.default
+        let folder = recording.folder
+        let staged = folder.deletingLastPathComponent().appending(path: "\(Self.silenceTrimPrefix)\(UUID())", directoryHint: .isDirectory)
+        let mix = recording.finalAudioURL
+        let streams = recording.tracks.map(\.partial) + (remuxed ? [] : [recording.partialAudioURL])
+        guard files.fileExists(atPath: mix.path), !streams.contains(where: { files.fileExists(atPath: $0.path) }) else {
+            DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): audio remux incomplete or mix missing")
+            return nil
+        }
+
+        do {
+            guard let (range, duration) = try await SilenceTrim.keepRange(in: mix) else {
+                DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): no sustained speech or negligible cut")
+                return nil
+            }
+            let hasPhrases = files.fileExists(atPath: recording.segmentsURL.path)
+            if !hasPhrases, files.fileExists(atPath: recording.transcriptURL.path) {
+                DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): transcript has no phrase times")
+                return nil
+            }
+            try files.createDirectory(at: staged, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: staged) }
+            let audio = [mix] + recording.tracks.map(\.final) + recording.losslessTracks
+            for source in audio where source == mix || files.fileExists(atPath: source.path) {
+                try await Self.cut(source, to: range, into: staged.appending(path: source.lastPathComponent))
+            }
+
+            let video = recording.videoURL
+            let stagedVideo = staged.appending(path: video.lastPathComponent)
+            if let offset = recording.movieStart, files.fileExists(atPath: video.path) {
+                let asset = AVURLAsset(url: video)
+                // A recovery can find a movie that already got its sound in an earlier save.
+                let raw = try await asset.loadTracks(withMediaType: .audio).isEmpty
+                let movieStart = raw ? offset : 0
+                let start = max(0, range.lowerBound - movieStart)
+                let end = min(try await asset.load(.duration).seconds, range.upperBound - movieStart)
+                guard end > start else { throw CocoaError(.fileReadCorruptFile) }
+                try await Self.cut(video, to: start...end, into: stagedVideo)
+            }
+
+            if hasPhrases {
+                var transcript = try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: recording.segmentsURL))
+                let time = { (seconds: TimeInterval) in (seconds * 1000).rounded() / 1000 }
+                transcript.segments = transcript.segments.compactMap { segment in
+                    guard segment.end > range.lowerBound, segment.start < range.upperBound else { return nil }
+                    var segment = segment
+                    segment.start = time(max(0, segment.start - range.lowerBound))
+                    segment.end = time(min(segment.end, range.upperBound) - range.lowerBound)
+                    return segment
+                }
+                try JSONEncoder().encode(transcript).write(to: staged.appending(path: recording.segmentsURL.lastPathComponent))
+                try transcript.text.write(to: staged.appending(path: recording.transcriptURL.lastPathComponent), atomically: true, encoding: .utf8)
+            }
+
+            var replaced = Set(audio.map(\.lastPathComponent) + ["recording.json", "transcript.json", "transcript.txt"])
+            if remuxed { replaced.insert(recording.partialAudioURL.lastPathComponent) }
+            if recording.movieStart != nil { replaced.insert(video.lastPathComponent) }
+            for file in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                where !replaced.contains(file.lastPathComponent) {
+                try files.copyItem(at: file, to: staged.appending(path: file.lastPathComponent))
+            }
+
+            var cut = recording
+            cut.duration = range.upperBound - range.lowerBound
+            cut.marks = recording.marks?.compactMap { range.contains($0) ? $0 - range.lowerBound : nil }
+            cut.movieStart = recording.movieStart.map { max(0, $0 - range.lowerBound) }
+            // Finish the staged movie before dropping the stream used for crash recovery.
+            let stagedMix = staged.appending(path: mix.lastPathComponent)
+            if cut.hasVideo, let offset = cut.movieStart {
+                try await Self.replaceSound(of: stagedVideo, with: stagedMix, from: offset)
+            } else {
+                cut.hasVideo = await finishVideo(for: cut, at: stagedVideo, with: stagedMix)
+            }
+            if let saved = recordings.first(where: { $0.id == recording.id }) {
+                (cut.title, cut.favorite) = (saved.title, saved.favorite)
+            }
+            try Self.write(cut, into: staged)
+            // Swap the whole folder so no partial cut can be published.
+            guard renamex_np(staged.path, folder.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            DebugLog.shared.write("recording", "Silence trimmed for \(recording.id): kept \(range.lowerBound)...\(range.upperBound)s (\(cut.duration)s of \(duration)s)")
+            return cut
+        } catch {
+            DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func finishVideo(for recording: Recording, at movie: URL, with audio: URL) async -> Bool {
+        guard recording.hasVideo else { return false }
+        if let offset = recording.movieStart, (try? await Self.replaceSound(of: movie, with: audio, from: offset)) != nil {
+            return true
+        }
+        // A movie that won't open, or one without the call's sound: the library plays the audio
+        // instead of a silent movie. The movie stays in the folder.
+        log.error("The movie couldn't get the call's sound; the library plays the audio instead")
+        DebugLog.shared.write("library", "Could not add the call audio to the movie for \(recording.id); playback will use the audio file")
+        return false
     }
 
     /// The sound of a call recorded elsewhere as `audio`: the file itself when it's an `.m4a`, else
