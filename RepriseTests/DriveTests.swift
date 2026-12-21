@@ -3,12 +3,6 @@ import Testing
 @testable import Reprise
 
 @MainActor struct DriveTests {
-    @Test func sanitizesCallFolderName() {
-        let date = Date(timeIntervalSince1970: 0)
-        let name = DriveAPI.callFolderName(title: " 企画/定例:Zoom\nお知らせ\u{0001} ", date: date, timeZone: .gmt)
-        #expect(name == "1970-01-01 00.00 企画-定例-Zoom-お知らせ-")
-    }
-
     @Test func splitsPathFromMyDriveRoot() {
         #expect(DriveAPI.pathComponents("/ 通話録音 // Reprise /") == ["通話録音", "Reprise"])
         #expect(DriveAPI.pathComponents(" / ") == [])

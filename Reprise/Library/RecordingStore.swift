@@ -210,10 +210,62 @@ enum CalendarEvents {
             }
         }
         let event = CalendarEvents.event(at: date)
-        let title = event?.title.flatMap { $0.isEmpty ? nil : $0 } ?? app?.meeting ?? app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
+        let title = event?.title.flatMap { $0.isEmpty ? nil : $0 } ?? app?.meeting ?? Self.genericTitle(for: app)
         let participants = event.map(CalendarEvents.participants)
         return Recording(id: id, title: title, app: app, startedAt: date, duration: 0, hasVideo: false,
                          participants: participants?.isEmpty == false ? participants : nil)
+    }
+
+    private static func genericTitle(for app: MeetingApp?) -> String {
+        app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
+    }
+
+    /// Saves the title chosen after a call and carries its files over to the named folder.
+    func moveFolder(of recording: Recording, named title: String) -> Recording {
+        guard let index = recordings.firstIndex(where: { $0.id == recording.id }), !title.isEmpty else { return recording }
+        var named = recordings[index]
+        named.title = title
+        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))
+        let clean = String(String.UnicodeScalarView(title.unicodeScalars.map {
+            forbidden.contains($0) ? "-" : $0
+        })).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title != Self.genericTitle(for: named.app), !clean.isEmpty else {
+            save(named)
+            return named
+        }
+
+        let files = FileManager.default
+        let base = "\(recording.id)(\(clean))"
+        var moved = named
+        moved.id = base
+        do {
+            for copy in 2... {
+                if !files.fileExists(atPath: moved.folder.path) {
+                    // Carry the updated metadata into the destination with the folder. If interrupted
+                    // here, reload still gets the ID from the folder's actual name.
+                    try Self.write(moved, into: recording.folder)
+                    do {
+                        try files.moveItem(at: recording.folder, to: moved.folder)
+                        break
+                    } catch CocoaError.fileWriteFileExists {
+                        // Another folder appeared after the check above.
+                    }
+                }
+                moved.id = "\(base) \(copy)"
+            }
+        } catch {
+            log.error("Could not move call folder \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not move call folder \(recording.id): \(error.localizedDescription)")
+            save(named)
+            return named
+        }
+
+        recordings[index] = moved
+        transcripts.removeValue(forKey: recording.id)
+        phrases.removeValue(forKey: recording.id)
+        try? files.removeItem(at: recording.copiesFolder)
+        updateSpotlight()
+        return moved
     }
 
     /// Until they're asked for again: a search kept every call's transcript in memory.

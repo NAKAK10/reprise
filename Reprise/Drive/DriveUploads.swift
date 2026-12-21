@@ -149,10 +149,10 @@ struct DriveUploadState: Codable {
         DebugLog.shared.write("drive", "Google Drive disconnected")
     }
 
-    func enqueue(_ recording: Recording, in folder: URL) {
+    func enqueue(_ folder: URL) {
         guard UserDefaults.standard.bool(forKey: DriveSettings.uploadKey) else { return }
         let job = DriveUploadJob(path: folder.standardizedFileURL.path,
-                                 remoteName: DriveAPI.callFolderName(title: recording.title, date: recording.startedAt))
+                                 remoteName: folder.lastPathComponent)
         // Keep the job in memory if the disk write fails. No requests start until it is persisted.
         let pendingCount = state.pending.count
         state.enqueue(job)

@@ -71,18 +71,6 @@ final class DriveAPI {
         path.split(separator: "/").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    static func callFolderName(title: String, date: Date, timeZone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH.mm"
-        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))
-        let clean = String(String.UnicodeScalarView(title.unicodeScalars.map {
-            forbidden.contains($0) ? "-" : $0
-        })).trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(formatter.string(from: date)) \(clean)"
-    }
-
     func upload(_ job: DriveUploadJob, path: String, includeScreen: Bool, state: DriveUploads) async throws -> String {
         let folder = URL(filePath: job.path, directoryHint: .isDirectory)
         let files = try await Self.localFiles(folder, includeScreen: includeScreen)

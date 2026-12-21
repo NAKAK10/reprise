@@ -394,6 +394,77 @@ struct TranscriptionServiceTests {
         #expect(first.id != second.id)
     }
 
+    @Test func chosenTitleMovesTheCallWithASanitizedUniqueID() throws {
+        let files = FileManager.default
+        let app = MeetingApp(id: "com.google.Chrome", name: "Google Meet")
+        var recording = try store.create(app: app, at: .now)
+        let base = "\(recording.id)(企画-定例-Zoom-お知らせ-)"
+        let collisions = [base, "\(base) 2"].map { RecordingStore.root.appending(path: $0, directoryHint: .isDirectory) }
+        defer { try? files.removeItem(at: recording.folder) }
+        for folder in collisions { try files.createDirectory(at: folder, withIntermediateDirectories: false) }
+        defer { for folder in collisions { try? files.removeItem(at: folder) } }
+
+        recording.title = " 企画/定例:Zoom\nお知らせ\u{0001} " // a prefilled event title saved as-is
+        store.save(recording)
+        try Data([1]).write(to: recording.finalAudioURL)
+        try "Hello".write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+        let transcript = Transcript(segments: [.init(speaker: "you", start: 0, end: 1, text: "Hello")])
+        try JSONEncoder().encode(transcript).write(to: recording.segmentsURL)
+        try files.createDirectory(at: recording.copiesFolder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: recording.copiesFolder) }
+        #expect(store.transcript(of: recording) == "Hello")
+        #expect(store.phrases(of: recording) != nil)
+
+        let moved = store.moveFolder(of: recording, named: recording.title)
+        defer { try? files.removeItem(at: moved.folder) }
+        #expect(moved.id == "\(base) 3")
+        #expect(!files.fileExists(atPath: recording.folder.path))
+        #expect(!files.fileExists(atPath: recording.copiesFolder.path))
+        #expect(!store.recordings.contains { $0.id == recording.id })
+        #expect(store.recordings.contains(moved))
+        #expect(store.transcript(of: recording) == nil)
+        #expect(store.phrases(of: recording) == nil)
+        #expect(store.transcript(of: moved) == "Hello")
+        #expect(store.phrases(of: moved) != nil)
+        #expect(try Data(contentsOf: moved.finalAudioURL) == Data([1]))
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let metadata = try decoder.decode(Recording.self, from: Data(contentsOf: moved.folder.appending(path: "recording.json")))
+        #expect(metadata.id == moved.id)
+        #expect(metadata.title == recording.title)
+        store.reload()
+        #expect(store.recordings.contains(metadata))
+    }
+
+    @Test(arguments: [false, true]) func genericTitleKeepsTheOriginalFolder(hasApp: Bool) throws {
+        let app = hasApp ? MeetingApp(id: "com.google.Chrome", name: "Google Meet") : nil
+        let recording = try store.create(app: app, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        store.save(recording)
+        let title = app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
+
+        let named = store.moveFolder(of: recording, named: title)
+        defer { try? FileManager.default.removeItem(at: named.folder) }
+        #expect(named.id == recording.id)
+        #expect(FileManager.default.fileExists(atPath: recording.folder.path))
+        #expect(store.recordings.contains(named))
+    }
+
+    @Test func failedMoveKeepsTheFilesAndSavesTheTitle() throws {
+        let recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        store.save(recording)
+        try Data([1]).write(to: recording.finalAudioURL)
+        let title = String(repeating: "a", count: 1024)
+
+        let named = store.moveFolder(of: recording, named: title)
+        #expect(named.id == recording.id)
+        #expect(try Data(contentsOf: recording.finalAudioURL) == Data([1]))
+        store.reload()
+        #expect(store.recordings.first { $0.id == recording.id }?.title == title)
+    }
+
     @Test func discardingRemovesTheRecordingAndItsCopies() throws {
         let files = FileManager.default
         let recording = try store.create(app: nil, at: .now)

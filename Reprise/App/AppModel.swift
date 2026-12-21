@@ -403,15 +403,18 @@ enum IslandState: Equatable {
         let decision = shouldAskForName
             ? await names.ask(title: recording.title, recordingID: recording.id)
             : .save(nil)
-        saving.remove(recording.id)
+        let oldID = recording.id
         switch decision {
         case .discard:
+            saving.remove(oldID)
             discardSaved(recording)
             return
-        case .save(let title?):
-            if !title.isEmpty { rename(recording, to: title) }
-        case .save(nil): break
+        case .save(let title?) where !title.isEmpty:
+            recording = store.moveFolder(of: recording, named: title)
+            if selection == oldID, recording.id != oldID { selection = recording.id }
+        case .save: break
         }
+        saving.remove(oldID)
         store.trashOldScreens()
         guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
         log.notice("Recording saved: \(recording.id, privacy: .public), \(Int(recording.duration))s")
@@ -427,7 +430,7 @@ enum IslandState: Equatable {
         let afterTranscription: (Recording) -> Void = { _ in
             Task {
                 await Shortcut.runAfterCall(in: folder)
-                DriveUploads.shared.enqueue(named, in: folder)
+                DriveUploads.shared.enqueue(folder)
             }
         }
         cancelEcho(in: named) { [self] in
