@@ -419,12 +419,15 @@ struct TranscriptionServiceTests {
     }
 }
 
-@MainActor struct RecordingStoreTests {
+/// One at a time: they look at what gets into the one scratch library, and lock it.
+@MainActor @Suite(.serialized) struct RecordingStoreTests {
     let store = RecordingStore()
 
     @Test func testsGetAScratchLibrary() {
         #expect(isTesting)
         #expect(RecordingStore.root.path.contains("reprise-tests"))
+        #expect(RecordingStore.local.path.contains("reprise-tests-app"))
+        #expect(!RecordingStore.local.path.hasPrefix(RecordingStore.root.path + "/"))
     }
 
     @Test func recordingsInOneSecondGetTheirOwnFolders() throws {
@@ -448,7 +451,7 @@ struct TranscriptionServiceTests {
         let app = MeetingApp(id: "com.google.Chrome", name: "Google Meet")
         var recording = try store.create(app: app, at: .now)
         let base = "\(recording.id)(企画-定例-Zoom-お知らせ-)"
-        let collisions = [base, "\(base) 2"].map { RecordingStore.root.appending(path: $0, directoryHint: .isDirectory) }
+        let collisions = [base, "\(base) 2"].map { RecordingStore.local.appending(path: $0, directoryHint: .isDirectory) }
         defer { try? files.removeItem(at: recording.folder) }
         for folder in collisions { try files.createDirectory(at: folder, withIntermediateDirectories: false) }
         defer { for folder in collisions { try? files.removeItem(at: folder) } }
@@ -515,7 +518,7 @@ struct TranscriptionServiceTests {
         #expect(store.recordings.first { $0.id == recording.id }?.title == title)
     }
 
-    private var discardedFolder: URL { RecordingStore.root.appending(path: ".discarded", directoryHint: .isDirectory) }
+    private var discardedFolder: URL { RecordingStore.local.appending(path: "discarded", directoryHint: .isDirectory) }
 
     /// A saved call with `sound` for its audio file.
     private func call(titled title: String = "Call", at date: Date = .now, sound: Data = Data([1])) throws -> Recording {
@@ -544,7 +547,7 @@ struct TranscriptionServiceTests {
         #expect(!files.fileExists(atPath: recording.copiesFolder.path))
         #expect(!store.recordings.contains { $0.id == recording.id })
         #expect(store.discarded.count == 1)
-        #expect(store.discarded.first?.folder.path == discardedFolder.appending(path: recording.id).path)
+        #expect(store.discarded.first?.folder.path == discardedFolder.appending(path: recording.folder.lastPathComponent).path)
         #expect(try Data(contentsOf: #require(store.discarded.first).audioURL) == Data([1]))
     }
 
@@ -560,7 +563,7 @@ struct TranscriptionServiceTests {
 
         let kept = ["Call 6", "Call 5", "Call 4", "Call 3", "Call 2"]
         #expect(store.discarded.map(\.title) == kept)
-        #expect(try Set(files.contentsOfDirectory(atPath: discardedFolder.path)) == Set(calls.dropFirst(2).map(\.id)))
+        #expect(try Set(files.contentsOfDirectory(atPath: discardedFolder.path)) == Set(calls.dropFirst(2).map(\.folder.lastPathComponent)))
 
         store.deleteUnanswered()
         store.reload()
@@ -570,26 +573,28 @@ struct TranscriptionServiceTests {
         #expect(!relaunched.recordings.contains { recording in calls.contains { $0.id == recording.id } })
     }
 
-    @Test func restoringPutsTheCallBack() throws {
+    @Test func restoringPutsTheCallInTheLibrary() async throws {
         let files = FileManager.default
         try? files.removeItem(at: discardedFolder)
         store.reload()
         let recording = try call(titled: "Standup", sound: Data([1, 2, 3]))
-        defer { for folder in [recording.folder, discardedFolder] { try? files.removeItem(at: folder) } }
+        defer { try? files.removeItem(at: discardedFolder) }
         let saved = try #require(store.recordings.first { $0.id == recording.id })
         store.discard(recording)
 
-        let restored = try store.restore(#require(store.discarded.first))
-        #expect(restored.id == recording.id && restored.discardedAt == nil)
+        let restored = try await store.moveToLibrary(#require(store.discarded.first))
+        defer { try? files.removeItem(at: restored.folder) }
+        #expect(restored.id == recording.folder.lastPathComponent && restored.discardedAt == nil)
+        #expect(restored.folder.deletingLastPathComponent().path == RecordingStore.root.path)
         #expect(store.discarded.isEmpty)
-        #expect(store.recordings.first { $0.id == recording.id }?.title == saved.title)
-        #expect(store.recordings.first { $0.id == recording.id }?.discardedAt == nil)
+        #expect(store.recordings.first { $0.id == restored.id }?.title == saved.title)
+        #expect(store.recordings.first { $0.id == restored.id }?.discardedAt == nil)
         #expect(try Data(contentsOf: restored.audioURL) == Data([1, 2, 3]))
         #expect(try files.contentsOfDirectory(atPath: discardedFolder.path).isEmpty)
     }
 
     /// Two calls of one ID, discarded and then restored: both ways, each keeps its own sound.
-    @Test func callsOfTheSameIDAreAllKept() throws {
+    @Test func callsOfTheSameIDAreAllKept() async throws {
         let files = FileManager.default
         try? files.removeItem(at: discardedFolder)
         store.reload()
@@ -608,7 +613,8 @@ struct TranscriptionServiceTests {
         #expect(try store.discarded.map { try Data(contentsOf: $0.audioURL) } == [Data([2]), Data([1])])
 
         try again(3)
-        let restored = try store.discarded.map { try store.restore($0) }
+        var restored: [Recording] = []
+        for call in store.discarded { restored.append(try await store.moveToLibrary(call)) }
         defer { for recording in restored { try? files.removeItem(at: recording.folder) } }
         #expect(Set(restored.map(\.id) + [first.id]).count == 3)
         #expect(try Data(contentsOf: first.audioURL) == Data([3]))
@@ -616,7 +622,7 @@ struct TranscriptionServiceTests {
         #expect(restored.allSatisfy { call in store.recordings.contains { $0.id == call.id } })
     }
 
-    @Test func aCallThatCannotBeMovedStaysInTheLibrary() throws {
+    @Test func aCallThatCannotBeDiscardedStaysOutOfTheLibrary() throws {
         let files = FileManager.default
         try? files.removeItem(at: discardedFolder)
         try files.createDirectory(at: discardedFolder, withIntermediateDirectories: true)
@@ -633,7 +639,199 @@ struct TranscriptionServiceTests {
         #expect(store.discarded.isEmpty)
         store.reload()
         let kept = try #require(store.recordings.first { $0.id == recording.id })
-        #expect(kept.discardedAt == nil)
+        #expect(kept.isUnsaved && kept.discardedAt != nil) // so the next launch discards it, not saves
+    }
+
+    private func inLibrary() throws -> Set<String> { try Set(FileManager.default.subpathsOfDirectory(atPath: RecordingStore.root.path)) }
+
+    /// Recorded, finished with its silence cut, asked about and not saved: the library's folder, which
+    /// may be synced, never has any of it.
+    @Test func nothingGetsIntoTheLibraryUntilSaved() async throws {
+        let files = FileManager.default
+        try files.createDirectory(at: RecordingStore.root, withIntermediateDirectories: true)
+        try? files.removeItem(at: discardedFolder)
+        store.reload()
+        let before = try inLibrary()
+        files.createFile(atPath: RecordingStore.root.appending(path: "watched").path, contents: nil)
+        defer { try? files.removeItem(at: RecordingStore.root.appending(path: "watched")); try? files.removeItem(at: discardedFolder) }
+        let changed = try files.attributesOfItem(atPath: RecordingStore.root.path)[.modificationDate] as? Date
+
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? files.removeItem(at: recording.folder) }
+        try quietEnds(into: recording.partialAudioURL)
+        store.save(recording)
+        #expect(store.recordings.contains { $0.id == recording.id }) // in the list all the while
+        recording = await store.finalize(recording)
+        #expect(abs(recording.duration - 9) < 0.12)
+        recording = store.moveFolder(of: recording, named: "Standup")
+        store.discard(recording)
+
+        #expect(store.discarded.map(\.title) == ["Standup"])
+        #expect(try inLibrary() == before.union(["watched"]))
+        #expect(try files.attributesOfItem(atPath: RecordingStore.root.path)[.modificationDate] as? Date == changed)
+    }
+
+    /// Both ways it gets there: renamed on one disk, copied to another.
+    @Test(arguments: [false, true]) func movingKeepsEverythingAndNeverOverwrites(copied: Bool) throws {
+        let files = FileManager.default
+        let scratch = files.temporaryDirectory.appending(path: "reprise-move-\(UUID())", directoryHint: .isDirectory)
+        defer { try? files.removeItem(at: scratch) }
+        let library = scratch.appending(path: "Library", directoryHint: .isDirectory)
+        for taken in ["Call", "Call 2"] {
+            let folder = library.appending(path: taken, directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(taken.utf8).write(to: folder.appending(path: "audio.m4a"))
+        }
+        let call = scratch.appending(path: "Call", directoryHint: .isDirectory)
+        try files.createDirectory(at: call, withIntermediateDirectories: true)
+        let contents = ["recording.json": Data("{}".utf8), "audio.m4a": Data([1, 2]), "screen.mov": Data(count: 100_000)]
+        for (name, data) in contents { try data.write(to: call.appending(path: name)) }
+
+        #expect(try RecordingStore.move(call, into: library, comparing: copied) == "Call 3")
+        for (name, data) in contents { #expect(try Data(contentsOf: library.appending(path: "Call 3/\(name)")) == data) }
+        for taken in ["Call", "Call 2"] { #expect(try Data(contentsOf: library.appending(path: "\(taken)/audio.m4a")) == Data(taken.utf8)) }
+        #expect(try Set(files.contentsOfDirectory(atPath: library.path)) == ["Call", "Call 2", "Call 3"]) // and no copy half made
+        #expect(try files.contentsOfDirectory(atPath: scratch.path) == ["Library"])
+    }
+
+    @Test func savingMovesTheCallToTheLibrary() async throws {
+        let recording = try call(titled: "Standup", sound: Data([1, 2, 3]))
+        try "Hello".write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+        let saved = try await store.moveToLibrary(recording)
+        defer { try? FileManager.default.removeItem(at: saved.folder) }
+        #expect(saved.id == recording.folder.lastPathComponent && !saved.isUnsaved)
+        #expect(!FileManager.default.fileExists(atPath: recording.folder.path))
+        #expect(store.current(recording.id)?.id == saved.id) // for a view that still holds the call as it was
+        #expect(store.recordings.filter { $0.title == "Standup" }.count == 1)
+        store.reload()
+        let read = try #require(store.recordings.first { $0.id == saved.id })
+        #expect(read.title == "Standup" && store.transcript(of: read) == "Hello")
+        #expect(try Data(contentsOf: read.audioURL) == Data([1, 2, 3]))
+    }
+
+    /// Renamed and reloaded while its files are on their way.
+    @Test func changesDuringTheMoveStay() async throws {
+        let recording = try call(titled: "Call")
+        async let moving = store.moveToLibrary(recording)
+        while store.recordings.first(where: { $0.id == recording.id })?.title == "Call" { // once the move has begun
+            await Task.yield()
+            var renamed = recording
+            renamed.title = "Interview"
+            store.save(renamed)
+            store.reload()
+        }
+        let saved = try await moving
+        defer { try? FileManager.default.removeItem(at: saved.folder) }
+        store.reload()
+        #expect(store.recordings.first { $0.id == saved.id }?.title == "Interview")
+        #expect(!store.recordings.contains { $0.id == recording.id })
+    }
+
+    /// The library can't be written to: the call stays, whole and in the list, and gets there later.
+    @Test func aCallTheLibraryDoesNotTakeWaits() async throws {
+        let files = FileManager.default, model = AppModel.shared
+        try files.createDirectory(at: RecordingStore.root, withIntermediateDirectories: true)
+        let recording = try call(titled: "Waiting")
+        defer { try? files.removeItem(at: recording.folder) }
+        let before = try inLibrary()
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: RecordingStore.root.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: RecordingStore.root.path) }
+        model.store.reload()
+        model.selection = recording.id
+        model.saveWaiting()
+        await model.savingWaiting?.value
+        #expect(try inLibrary() == before)
+        #expect(try Data(contentsOf: recording.audioURL) == Data([1]))
+        #expect(model.store.recordings.first { $0.id == recording.id }?.isUnsaved == true && !model.isLive(recording))
+        if case .problem = model.island {} else { Issue.record("The failure isn't shown") }
+
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: RecordingStore.root.path)
+        model.saveWaiting()
+        await model.savingWaiting?.value
+        let saved = try #require(model.store.recordings.first { $0.title == "Waiting" })
+        defer { try? files.removeItem(at: saved.folder) }
+        #expect(!saved.isUnsaved && model.selection == saved.id)
+        #expect(try Data(contentsOf: saved.audioURL) == Data([1]))
+        #expect(!files.fileExists(atPath: recording.folder.path))
+    }
+
+    /// Trimmed while it waited for the library, moved there, and then the trim undone: at once, with the
+    /// move still going on, or later.
+    @Test(arguments: [false, true]) func undoingATrimFindsTheCallInTheLibrary(later: Bool) async throws {
+        let files = FileManager.default, model = AppModel.shared, undo = UndoManager()
+        var recording = try store.create(app: nil, at: .now)
+        try twoSeconds(into: recording.finalAudioURL)
+        (recording.title, recording.duration) = ("Trimmed \(later)", 2)
+        store.save(recording)
+        model.store.reload()
+        await model.trim(recording, to: 0.5...1.5, undo: undo)
+        model.saveAgain(recording)
+        if later { await model.savingWaiting?.value } else { while !model.store.isMoving { await Task.yield() } }
+        undo.undo()
+        await model.savingWaiting?.value
+        for _ in 0..<100 where model.store.current(recording.id)?.duration != 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let saved = try #require(model.store.current(recording.id))
+        defer { try? files.removeItem(at: saved.folder) }
+        #expect(!saved.isUnsaved && saved.duration == 2)
+        #expect(abs(try await AVURLAsset(url: saved.finalAudioURL).load(.duration).seconds - 2) < 0.05)
+    }
+
+    /// What a crash leaves: a call being recorded, one asked about, one not saved, an early capture nobody
+    /// answered, and a call being recorded in the library, as Reprise did once.
+    @Test func launchSavesWhatACrashLeft() async throws {
+        let files = FileManager.default, model = AppModel.shared
+        try? files.removeItem(at: discardedFolder)
+        let recorded = try store.create(app: nil, at: .now), old = try store.create(app: nil, at: .now, inLibrary: true)
+        for call in [recorded, old] {
+            try twoSeconds(into: call.partialAudioURL)
+            store.save(call)
+        }
+        let asked = try call(titled: "Asked")
+        var unwanted = try call(titled: "Unwanted")
+        unwanted.discardedAt = 1
+        store.save(unwanted)
+        let early = try store.create(app: nil, at: .now)
+        try Data([1]).write(to: early.partialAudioURL)
+        let halfMoved = RecordingStore.root.appending(path: ".reprise-move-\(UUID())", directoryHint: .isDirectory)
+        try files.createDirectory(at: halfMoved, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: discardedFolder) }
+
+        model.store.reload()
+        model.recover()
+        await model.savingWaiting?.value
+        let library = model.store.recordings
+        let ids = [recorded, asked].map(\.folder.lastPathComponent)
+        defer { for call in library { try? files.removeItem(at: call.folder) } }
+        #expect(!library.contains(where: \.isUnsaved) && !library.contains { $0.title == "Unwanted" })
+        #expect(ids.allSatisfy { id in library.contains { $0.id.hasPrefix(id) } })
+        for call in [try #require(store.current(old.id)), try #require(model.store.current(recorded.id))] {
+            #expect(!files.fileExists(atPath: call.partialAudioURL.path))
+            #expect(abs(try await AVURLAsset(url: call.finalAudioURL).load(.duration).seconds - 2) < 0.1)
+        }
+        #expect(model.store.discarded.map(\.title) == ["Unwanted"])
+        #expect(!files.fileExists(atPath: early.folder.path) && !files.fileExists(atPath: halfMoved.path))
+    }
+
+    /// The version before kept the discarded calls in the library.
+    @Test func oldDiscardedCallsMoveOutOfTheLibrary() async throws {
+        let files = FileManager.default
+        try? files.removeItem(at: discardedFolder)
+        defer { try? files.removeItem(at: discardedFolder) }
+        let old = RecordingStore.root.appending(path: ".discarded", directoryHint: .isDirectory)
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: old) }
+        for number in 1...6 {
+            var recording = try call(titled: "Call \(number)", sound: Data([UInt8(number)]))
+            recording.discardedAt = Double(number)
+            store.save(recording)
+            try files.moveItem(at: recording.folder, to: old.appending(path: "Call \(number)", directoryHint: .isDirectory))
+        }
+        try Data().write(to: old.appending(path: ".DS_Store"))
+        store.reload()
+        await store.moveOldDiscarded()
+        #expect(store.discarded.map(\.title) == (1...6).reversed().map { "Call \($0)" }) // none lost, even over the limit
+        #expect(try store.discarded.map { try Data(contentsOf: $0.audioURL) } == (1...6).reversed().map { Data([$0]) })
+        #expect(!files.fileExists(atPath: old.path))
     }
 
     /// The movie plays the call from its first second: the sound from before the screen recording
@@ -790,7 +988,7 @@ struct TranscriptionServiceTests {
 
     /// A folder duplicated or renamed in Finder is a recording of its own, so it plays and trashes itself.
     @Test func recordingIsItsFolder() throws {
-        let recording = try store.create(app: nil, at: .now)
+        let recording = try store.create(app: nil, at: .now, inLibrary: true)
         store.save(recording)
         let copy = RecordingStore.root.appending(path: "\(recording.id) copy", directoryHint: .isDirectory)
         defer { [recording.folder, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
@@ -841,8 +1039,13 @@ struct TranscriptionServiceTests {
         let bookmark = try folder.bookmarkData()
         try FileManager.default.moveItem(at: folder, to: renamed)
         #expect(RecordingStore.resolve(bookmark)?.folder.lastPathComponent == "Old calls")
-        try FileManager.default.removeItem(at: renamed)
+        let trash = scratch.appending(path: ".Trash", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+        try FileManager.default.moveItem(at: renamed, to: trash.appending(path: "Old calls"))
+        #expect(RecordingStore.resolve(bookmark) == nil) // not followed there
+        try FileManager.default.removeItem(at: trash)
         #expect(RecordingStore.resolve(bookmark) == nil)
+        #expect(RecordingStore.lastPath(of: bookmark)?.lastPathComponent == "Calls") // still the library, though it isn't there
     }
 
     /// Cut to a second in the middle: the sound, the marks and the phrases with it, timed from the

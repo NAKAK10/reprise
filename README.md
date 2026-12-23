@@ -55,7 +55,7 @@ MIT, no paid version, no account. A call recorder needs your trust, and trust is
 - Records your microphone and the sound of the Mac into one file, and the screen if you want it. For a podcast or an interview, each side can also go into a file of its own, as M4A or uncompressed WAV.
 - Marks a moment with one click on the pill or a hotkey, so you can find it later without taking notes.
 - Names a call after the calendar event it belongs to, with the people invited, if you want.
-- Stops when the call ends and lets you edit the saved title, or not save the call. The last 5 calls you didn't save stay under **Recently Discarded** in the library, to play and restore. Turn off the prompt in **Settings > General**.
+- Stops when the call ends and lets you edit the saved title, or not save the call. The last 5 calls you didn't save stay on your Mac, outside the library folder, under **Recently Discarded**, to play and restore. Turn off the prompt in **Settings > General**.
 - Keeps every call in a library: play it, jump to its marks, search titles, people and transcripts and land on the phrase found, share it, drag it into Mail or Finder.
 - Trims a call, or shares just a part of it, cut without re-encoding.
 - Lives in the system: calls show up in Spotlight with their transcripts, Shortcuts can find and open them, and Control Center gets a Record switch.
@@ -124,7 +124,7 @@ To upload new calls, enable the Drive API in your Google Cloud project and creat
 
 ## Files
 
-Each call is a folder in `~/Movies/Reprise`:
+Each saved call is a folder in `~/Movies/Reprise`, or in the folder you chose under **Saved in**:
 
 ```
 2026-10-06 21.30.12 Google Meet/
@@ -137,7 +137,9 @@ Each call is a folder in `~/Movies/Reprise`:
 └── transcript.json  each phrase with who said it and when, if the transcript knows
 ```
 
-While Reprise records, the sound goes to a stream that survives a crash or a power loss, and the movie is written in 5-second parts. Reprise repairs a cut-off recording at the next start. A deleted call goes to the Trash. A call you chose not to save moves to the hidden folder `.discarded` in the library; once there are more than 5, the one discarded first is deleted for good.
+A call gets there only once it's saved. Until then, while it's recorded and while Reprise asks whether to save it, its files are in `~/Library/Application Support/Reprise/unsaved` on your Mac. If the library folder is in a synced folder such as Google Drive, nothing you don't save gets into it. If the folder can't take a call, because its disk is disconnected or full, the call stays on your Mac and in the list, and Reprise tries again later.
+
+While Reprise records, the sound goes to a stream that survives a crash or a power loss, and the movie is written in 5-second parts. Reprise repairs a cut-off recording at the next start and saves it under its default name. A deleted call goes to the Trash. A call you chose not to save moves to `~/Library/Application Support/Reprise/discarded`; once there are more than 5, the one discarded first is deleted for good.
 
 ## Build from source
 

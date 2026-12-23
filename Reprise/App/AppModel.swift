@@ -67,7 +67,6 @@ enum IslandState: Equatable {
         detector.onEnd = { [unowned self] app in callEnded(app) }
         guard !isTesting else { return } // no calls and no repairs: the tests drive the pieces themselves
         detector.start()
-        store.deleteUnanswered()
         // Otherwise the recording goes on through sleep: the room all night long.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [unowned self] _ in
             Task { @MainActor in await stopRecording() }
@@ -77,18 +76,99 @@ enum IslandState: Equatable {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [unowned self] _ in
             MainActor.assumeIsolated { detector.forgetCalls() }
         }
+        // The library's disk may be the one connected.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [unowned self] note in
+            let disk = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path
+            MainActor.assumeIsolated {
+                if let disk, "\(RecordingStore.root.path)/".hasPrefix("\(disk)/") { store.reload() }
+                saveWaiting(quietly: true)
+            }
+        }
+        recover()
+    }
+
+    /// At launch: deletes the early capture nobody answered, finishes what was cut short last time, and
+    /// saves the calls that didn't get to the library.
+    func recover() {
+        store.deleteUnanswered()
         // Finish recordings that were cut short last time (crash, force quit, power loss). Until then
         // they're being saved: not shared, trashed or transcribed mid-save. Quitting mid-save is fine,
         // the next launch does it again.
-        Task {
-            let cut = store.recordings.filter { FileManager.default.fileExists(atPath: $0.partialAudioURL.path) }
-            saving.formUnion(cut.map(\.id))
+        let cut = store.recordings.filter { FileManager.default.fileExists(atPath: $0.partialAudioURL.path) }
+        saving.formUnion(cut.map(\.id))
+        savingWaiting = Task {
             for recording in cut {
                 DebugLog.shared.write("recording", "Recovering unfinished recording: \(recording.id)")
-                await store.finalize(recording)
+                let recovered = await store.finalize(recording)
                 saving.remove(recording.id)
+                hidePillOnceSaved()
+                await saveWaiting(recovered.id) // unless it's in the library, where Reprise recorded once
             }
             store.trashOldScreens()
+        }
+        saveWaiting()
+    }
+
+    /// The calls being saved that waited for it, one after another.
+    @ObservationIgnored private(set) var savingWaiting: Task<Void, Never>?
+
+    /// Saves the calls the library didn't take, or that Reprise quit before saving, under the titles they
+    /// have. At launch, once another call is saved, and when the library's folder or a disk changes.
+    /// `quietly`: a failure is only logged and shown in the library.
+    func saveWaiting(quietly: Bool = false) {
+        savingWaiting = Task { [previous = savingWaiting] in
+            await previous?.value
+            await store.findLibrary()
+            await store.moveOldDiscarded()
+            for id in store.recordings.filter(\.isUnsaved).map(\.id) { await saveWaiting(id, quietly: quietly) }
+        }
+    }
+
+    /// `anyway`: also a call "Don't Save" was chosen for, cut short.
+    private func saveWaiting(_ id: Recording.ID, anyway: Bool = false, quietly: Bool = false) async {
+        // Not one that something works on, or that's gone since.
+        // Quitting, the next launch does it.
+        guard !quitting, var recording = store.recordings.first(where: { $0.id == id }), recording.isUnsaved, !isLive(recording),
+              transcribing[id] == nil, !trimming.contains(id) else { return }
+        if recording.discardedAt != nil {
+            guard anyway else { return discardSaved(recording) }
+            recording.discardedAt = nil
+            store.save(recording) // wanted now, even if the library doesn't take it this time either
+        }
+        DebugLog.shared.write("library", "Saving \(id), which waited for the library")
+        let saved = await moveToLibrary(recording, quietly: quietly)
+        hidePillOnceSaved()
+        if let saved { processSaved(saved) }
+    }
+
+    /// "Try Again" on a call the library didn't take.
+    func saveAgain(_ recording: Recording) {
+        savingWaiting = Task { [previous = savingWaiting] in
+            await previous?.value
+            await saveWaiting(recording.id, anyway: true)
+        }
+    }
+
+    /// Quitting: a call on its way to the library gets there, with what was changed meanwhile.
+    func finishMoves() async {
+        while store.isMoving { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Moves the call into the library. One that can't be stays in the app's folder and in the list, and
+    /// is tried again. Live meanwhile: its files aren't to be touched.
+    private func moveToLibrary(_ recording: Recording, quietly: Bool = false) async -> Recording? {
+        saving.insert(recording.id)
+        defer { saving.remove(recording.id) }
+        do {
+            let saved = try await store.moveToLibrary(recording)
+            if selection == recording.id { selection = saved.id }
+            return saved
+        } catch {
+            if case .prompt = island { return nil } // the next call's prompt still waits for an answer; the library shows it
+            if !quietly {
+                show(.problem(String(localized: "Couldn't move the call to the library. Reprise keeps it and tries again later. \(error.localizedDescription)")), for: .seconds(8))
+            }
+            return nil
         }
     }
 
@@ -134,7 +214,7 @@ enum IslandState: Equatable {
     static let promptSeconds: TimeInterval = 20
 
     @ObservationIgnored private var starting = false
-    /// The call starting: in the library before the screen starts, and live already.
+    /// The call starting: in the list before the screen starts, and live already.
     @ObservationIgnored private var startingID: Recording.ID?
     @ObservationIgnored private var prerolling: Task<Void, Never>?
     @ObservationIgnored private var promptAccepted = false
@@ -414,11 +494,11 @@ enum IslandState: Equatable {
             if selection == oldID, recording.id != oldID { selection = recording.id }
         case .save: break
         }
-        saving.remove(oldID)
+        if recording.id != oldID { saving.remove(oldID) }
+        guard let named = await moveToLibrary(recording) else { return hidePillOnceSaved() }
         store.trashOldScreens()
-        guard let named = store.recordings.first(where: { $0.id == recording.id }) else { return }
-        log.notice("Recording saved: \(recording.id, privacy: .public), \(Int(recording.duration))s")
-        DebugLog.shared.write("recording", "Recording saved: \(recording.id), \(recording.duration)s")
+        log.notice("Recording saved: \(named.id, privacy: .public), \(Int(named.duration))s")
+        DebugLog.shared.write("recording", "Recording saved: \(named.id), \(named.duration)s")
         if self.session == nil {
             switch island {
             case .prompt: break // the next call's prompt still waits for an answer
@@ -426,11 +506,18 @@ enum IslandState: Equatable {
             }
         }
         processSaved(named)
+        if store.recordings.contains(where: { $0.isUnsaved && !isLive($0) }) { saveWaiting() } // the library takes calls again
+    }
+
+    /// The pill of a call stopped, once none is being saved.
+    private func hidePillOnceSaved() {
+        if island == .recording, session == nil, saving.isEmpty { show(.hidden) }
     }
 
     /// What follows once a call is in the library to stay, just saved or restored: the echo taken out,
     /// the transcription, the shortcut and the upload, as Settings have them.
     private func processSaved(_ recording: Recording) {
+        guard !isTesting else { return } // the user's own settings: their shortcut, service and Drive
         DriveUploads.shared.retryPending()
         let folder = recording.folder
         let afterTranscription: (Recording) -> Void = { _ in
@@ -452,8 +539,7 @@ enum IslandState: Equatable {
         store.discard(recording)
         switch island {
         case .saved(let shown) where shown.id == recording.id: show(.hidden)
-        case .recording where session == nil && saving.isEmpty: show(.hidden)
-        default: break
+        default: hidePillOnceSaved()
         }
         guard !store.recordings.contains(where: { $0.id == recording.id }) else { return }
         if selection == recording.id { selection = nil }
@@ -600,7 +686,8 @@ enum IslandState: Equatable {
 
     func rename(_ recording: Recording, to title: String) {
         // The library's own: the detail may hold it from before the save set its duration.
-        guard var recording = store.recordings.first(where: { $0.id == recording.id }) else { return } // trashed
+        // It may also hold the ID from before the save.
+        guard var recording = store.current(recording.id) else { return } // trashed
         recording.title = title
         store.save(recording)
         if session?.recording.id == recording.id { session?.recording.title = title }
@@ -608,7 +695,7 @@ enum IslandState: Equatable {
 
     /// Adds the call to Favorites, or takes it out. Also while it's recorded or saved, as a rename.
     func toggleFavorite(_ recording: Recording) {
-        guard var recording = store.recordings.first(where: { $0.id == recording.id }) else { return }
+        guard var recording = store.current(recording.id) else { return }
         recording.favorite = recording.favorite == true ? nil : true
         store.save(recording)
         if session?.recording.id == recording.id { session?.recording.favorite = recording.favorite }
@@ -639,25 +726,40 @@ enum IslandState: Equatable {
 
     /// Puts a discarded call back in the library, and goes on as if it had been saved.
     func restore(_ recording: Recording) {
-        do {
-            let restored = try store.restore(recording)
-            log.notice("Recording restored: \(restored.id, privacy: .public)")
-            selection = restored.id
-            processSaved(restored)
-        } catch {
-            show(.problem(String(localized: "Couldn't restore the call: \(error.localizedDescription)")), for: .seconds(6))
+        guard !isLive(recording) else { return } // on its way already
+        saving.insert(recording.id)
+        Task {
+            defer {
+                saving.remove(recording.id)
+                hidePillOnceSaved()
+            }
+            do {
+                let restored = try await store.moveToLibrary(recording)
+                log.notice("Recording restored: \(restored.id, privacy: .public)")
+                DebugLog.shared.write("library", "Restored discarded recording \(recording.id) as \(restored.id)")
+                selection = restored.id
+                processSaved(restored)
+            } catch {
+                show(.problem(String(localized: "Couldn't restore the call: \(error.localizedDescription)")), for: .seconds(6))
+            }
         }
     }
 
     func deleteDiscarded(_ recording: Recording) {
+        guard !isLive(recording) else { return } // being restored
         let next = Self.next(after: recording.id, in: store.discarded.map(\.id))
         store.deleteDiscarded(recording)
         if selection == recording.id, !store.discarded.contains(where: { $0.id == recording.id }) { selection = next }
     }
 
+    /// The calls being trimmed: one that waits for the library isn't moved there meanwhile.
+    @ObservationIgnored private var trimming: Set<Recording.ID> = []
+
     /// Cuts the call down to `range`; Edit > Undo puts the call as it was back.
     func trim(_ recording: Recording, to range: ClosedRange<TimeInterval>, undo: UndoManager?) async {
         guard !isLive(recording), transcribing[recording.id] == nil else { return }
+        trimming.insert(recording.id)
+        defer { trimming.remove(recording.id) }
         await echoes[recording.id]?.value // not under the echo canceller's feet
         do {
             let trashed = try await store.trim(recording, to: range)
@@ -665,11 +767,11 @@ enum IslandState: Equatable {
             DebugLog.shared.write("recording", "Trimmed \(recording.id) to \(range.lowerBound)...\(range.upperBound)")
             guard let trashed else { return }
             undo?.registerUndo(withTarget: self) { model in
-                let files = FileManager.default
-                guard (try? files.removeItem(at: recording.folder)) != nil, (try? files.moveItem(at: trashed, to: recording.folder)) != nil else { return }
-                try? files.removeItem(at: recording.copiesFolder)
-                model.store.save(recording)
-                model.selection = recording.id
+                guard let now = model.store.current(recording.id), model.isLive(now) else { return model.untrim(recording, from: trashed) }
+                Task { // on its way to the library: once it's there, or its folder would go with the call as it was
+                    await model.savingWaiting?.value
+                    model.untrim(recording, from: trashed)
+                }
             }
             undo?.setActionName(String(localized: "Trim"))
         } catch {
@@ -679,12 +781,24 @@ enum IslandState: Equatable {
         }
     }
 
+    /// Puts the call as it was before the trim back from the Trash, to where the call is now.
+    private func untrim(_ recording: Recording, from trashed: URL) {
+        guard let now = store.current(recording.id), !isLive(now) else { return }
+        var original = recording
+        original.id = now.id
+        let files = FileManager.default
+        guard (try? files.removeItem(at: now.folder)) != nil, (try? files.moveItem(at: trashed, to: now.folder)) != nil else { return }
+        try? files.removeItem(at: now.copiesFolder)
+        store.save(original)
+        selection = original.id
+    }
+
     /// Adds calls recorded elsewhere, dropped onto the library or opened with Reprise: each sound file
     /// or movie becomes a call of its own under the file's name, with its sound copied in. The file stays
     /// where it was. `transcribing`: right away, whatever Settings say, as for a file handed over to be transcribed.
     func add(_ files: [URL], transcribing: Bool = false) {
         // Not the library's own calls dragged back in, which would then be in it twice.
-        let own = [RecordingStore.root, Recording.copies].map { $0.resolvingSymlinksInPath().path + "/" }
+        let own = [RecordingStore.root, RecordingStore.local, Recording.copies].map { $0.resolvingSymlinksInPath().path + "/" }
         for file in files where UTType(filenameExtension: file.pathExtension)?.conforms(to: .audiovisualContent) == true
             && !own.contains(where: file.resolvingSymlinksInPath().path.hasPrefix) {
             // A quit waits for it, as for a call being saved: otherwise the call would stay without its sound.
@@ -701,7 +815,7 @@ enum IslandState: Equatable {
         do {
             // Recorded when the file says, or else when the file was made.
             let date = try? await AVURLAsset(url: file).load(.creationDate)?.load(.dateValue)
-            var recording = try store.create(app: nil, at: date ?? (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .now)
+            var recording = try store.create(app: nil, at: date ?? (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .now, inLibrary: true)
             recording.title = name
             added = recording
             saving.insert(recording.id) // until its sound is in: not played, shared or trashed

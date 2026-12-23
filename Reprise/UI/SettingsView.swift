@@ -283,6 +283,7 @@ extension GeneralSettings {
             library = RecordingStore.root
             libraryPath = LibraryPath.display(library)
             libraryError = nil
+            model.saveWaiting() // the calls the folder before didn't take
         } catch {
             libraryError = "Couldn't save the library folder."
         }

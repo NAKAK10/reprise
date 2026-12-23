@@ -61,7 +61,7 @@ struct DriveUploadState: Codable {
 @Observable final class DriveUploads {
     static let shared = DriveUploads()
 
-    private let url = URL.applicationSupportDirectory.appending(path: "Reprise/drive-uploads.json")
+    private let url = RecordingStore.local.appending(path: "drive-uploads.json")
     private var state = DriveUploadState()
     private var queueError: String?
     @ObservationIgnored private var queueLoaded = false

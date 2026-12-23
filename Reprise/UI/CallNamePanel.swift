@@ -128,7 +128,7 @@ private struct CallNameView: View {
             Text("Enter to save · Esc to save with the default title")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("The library keeps the last 5 calls you don't save.")
+            Text("Reprise keeps the last 5 calls you don't save, outside the library folder.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {

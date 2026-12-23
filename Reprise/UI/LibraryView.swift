@@ -54,9 +54,12 @@ struct LibraryView: View {
                     Button("Move to Trash", role: .destructive) { model.delete(recording, shown: shown, undo: undoManager) }
                         .disabled(model.isLive(recording))
                 } else if let recording = model.store.discarded.first(where: { ids.contains($0.id) }) {
-                    Button("Restore") { model.restore(recording) }
-                    Divider()
-                    Button("Delete Permanently", role: .destructive) { deleting = recording }
+                    Group {
+                        Button("Restore") { model.restore(recording) }
+                        Divider()
+                        Button("Delete Permanently", role: .destructive) { deleting = recording }
+                    }
+                    .disabled(model.isLive(recording)) // being restored
                 }
             }
             // Asked, unlike Move to Trash: nothing brings it back.
@@ -212,6 +215,8 @@ private struct RecordingRow: View {
                 Group {
                     if isLive {
                         Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(isSaving ? Text("Saving…") : Text("Recording").foregroundStyle(.red))")
+                    } else if recording.isUnsaved {
+                        Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(Text("Not in the library folder").foregroundStyle(.orange))")
                     } else if isDiscarded { // under no day of its own
                         Text("\(recording.startedAt, format: .dateTime.day().month().hour().minute()) · \(recording.duration.clock)")
                     } else {
@@ -296,6 +301,7 @@ private struct RecordingDetail: View {
                     if model.isLive(recording) {
                         LiveCard(model: model, recording: recording)
                     } else {
+                        if recording.isUnsaved { UnsavedCard(model: model, recording: recording) }
                         if let player {
                             if recording.hasVideo {
                                 VideoPlayer(player: player.avPlayer)
@@ -313,7 +319,7 @@ private struct RecordingDetail: View {
                 .frame(maxWidth: 820, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .task(id: search) {
+            .task(id: "\(model.isLive(recording)) \(search)") { // or the save ended, with the call where it was
                 if player == nil, !model.isLive(recording) {
                     player = Player(url: recording.hasVideo ? recording.videoURL : recording.audioURL)
                 }
@@ -415,6 +421,7 @@ private struct DiscardedDetail: View {
                     Button("Restore", systemImage: "arrow.uturn.backward") { model.restore(recording) }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
+                        .disabled(model.isLive(recording)) // on its way
                 }
                 .padding(20)
                 .background(.background.secondary, in: .rect(cornerRadius: 22))
@@ -437,6 +444,25 @@ private struct DiscardedDetail: View {
             if player == nil { player = Player(url: recording.hasVideo ? recording.videoURL : recording.audioURL) }
         }
         .onDisappear { player?.pause() }
+    }
+}
+
+/// A call the library's folder didn't take: its disk isn't there, or is full.
+private struct UnsavedCard: View {
+    let model: AppModel
+    let recording: Recording
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("This call isn't in the library folder yet. Reprise keeps it on this Mac and tries again at the next start.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Try Again") { model.saveAgain(recording) }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+        }
+        .padding(20)
+        .background(.background.secondary, in: .rect(cornerRadius: 22))
     }
 }
 

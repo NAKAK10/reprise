@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard model.session != nil || !model.saving.isEmpty else { return .terminateNow }
         Task {
             await model.stopRecording()
+            await model.finishMoves()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

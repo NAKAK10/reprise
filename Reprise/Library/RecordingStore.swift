@@ -6,10 +6,11 @@ import EventKit
 
 /// One recorded call. Lives in its own folder:
 /// `~/Movies/Reprise/<id>/{recording.json, audio.m4a, you.m4a or .wav, them.m4a or .wav, screen.mov, transcript.txt, transcript.json}`
+/// Until it's saved, the folder is in the app's own folder on this Mac, not in the library.
 /// While recording, audio goes to `audio.aac` (ADTS), which stays playable even if the app is
 /// killed mid-call; it's repackaged into `audio.m4a` when the recording stops.
 struct Recording: Codable, Identifiable, Equatable {
-    var id: String // folder name, e.g. "2026-10-06 21.30.12 Zoom"
+    var id: String // folder name, e.g. "2026-10-06 21.30.12 Zoom"; out of the library, after the folder it's in: "unsaved/…"
     var title: String
     var app: MeetingApp?
     let startedAt: Date
@@ -28,7 +29,10 @@ struct Recording: Codable, Identifiable, Equatable {
     /// two calls discarded within one would lose their order. Not written for a call in the library.
     var discardedAt: TimeInterval?
 
-    var folder: URL { RecordingStore.root.appending(path: id, directoryHint: .isDirectory) }
+    /// A folder's name has no "/": an ID with one is in the app's own folder.
+    var folder: URL { (id.contains("/") ? RecordingStore.local : RecordingStore.root).appending(path: id, directoryHint: .isDirectory) }
+    /// Not in the library: being recorded or asked about, or waiting for the library to take it.
+    var isUnsaved: Bool { id.hasPrefix("\(RecordingStore.unsavedFolder)/") }
     var finalAudioURL: URL { folder.appending(path: "audio.m4a") }
     var partialAudioURL: URL { folder.appending(path: "audio.aac") }
     /// Whichever audio file exists: the finished `.m4a`, or the in-progress stream.
@@ -94,25 +98,63 @@ enum CalendarEvents {
     /// The library: the folder chosen in Settings, or Movies › Reprise. Changes only with the
     /// choice, never under a recording. `REPRISE_ROOT` points a development build at a scratch library.
     private(set) static var root = chosenRoot()
-    static let defaultRoot = URL.moviesDirectory.appending(path: "Reprise", directoryHint: .isDirectory)
+    nonisolated static let defaultRoot = URL.moviesDirectory.appending(path: "Reprise", directoryHint: .isDirectory)
     /// A bookmark, as Finder's aliases: the folder moved or renamed in Finder is still the library.
-    private static let rootKey = "libraryFolder"
+    nonisolated private static let rootKey = "libraryFolder"
 
-    // ponytail: a library on a disk that isn't there at launch falls back to the default folder
-    // until the next launch with the disk. Watch for volumes mounting if that matters.
-    private static func chosenRoot() -> URL {
+    /// The app's own folder, always on this Mac: the library may be synced to a cloud, and what isn't
+    /// saved mustn't get there. Beside a scratch library, not in it.
+    nonisolated static let local: URL = {
+        guard let scratch = ProcessInfo.processInfo.environment["REPRISE_ROOT"] else {
+            return .applicationSupportDirectory.appending(path: "Reprise", directoryHint: .isDirectory)
+        }
+        let library = URL(filePath: scratch, directoryHint: .isDirectory)
+        return library.deletingLastPathComponent().appending(path: "\(library.lastPathComponent)-app", directoryHint: .isDirectory)
+    }()
+    /// In `local`: the calls being recorded, asked about, or waiting for the library to take them.
+    nonisolated static let unsavedFolder = "unsaved"
+    /// In `local`: the calls "Don't Save" was chosen for.
+    nonisolated private static let discardedFolder = "discarded"
+
+    nonisolated private static func chosenRoot() -> URL {
         if let scratch = ProcessInfo.processInfo.environment["REPRISE_ROOT"] { return URL(filePath: scratch, directoryHint: .isDirectory) }
-        guard let bookmark = UserDefaults.standard.data(forKey: rootKey), let (folder, isStale) = resolve(bookmark) else { return defaultRoot }
+        guard let bookmark = UserDefaults.standard.data(forKey: rootKey) else { return defaultRoot }
+        // On a disk that isn't there now: still the library. The calls wait for it in the app's folder.
+        guard let (folder, isStale) = resolve(bookmark) else { return lastPath(of: bookmark) ?? defaultRoot }
         if isStale, let fresh = try? folder.bookmarkData() { UserDefaults.standard.set(fresh, forKey: rootKey) }
         return folder
     }
 
     /// Where the bookmarked folder is now, if it's there. Stale: it moved, and the bookmark should say where to.
-    static func resolve(_ bookmark: Data) -> (folder: URL, isStale: Bool)? {
+    nonisolated static func resolve(_ bookmark: Data) -> (folder: URL, isStale: Bool)? {
         var isStale = false
         guard let folder = try? URL(resolvingBookmarkData: bookmark, options: .withoutUI, bookmarkDataIsStale: &isStale),
-              FileManager.default.fileExists(atPath: folder.path) else { return nil }
+              FileManager.default.fileExists(atPath: folder.path),
+              // A bookmark follows its folder to the Trash too: calls saved there would go with it.
+              Set(folder.pathComponents).isDisjoint(with: [".Trash", ".Trashes"]) else { return nil }
         return (folder, isStale)
+    }
+
+    /// Where the bookmarked folder was, whether it's there or not.
+    nonisolated static func lastPath(of bookmark: Data) -> URL? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path.map { URL(filePath: $0, directoryHint: .isDirectory) }
+    }
+
+    /// Looks for a library that wasn't there: its disk may be back, under another name even.
+    func findLibrary() async {
+        let current = Self.root
+        let found = await Task.detached { FileManager.default.fileExists(atPath: current.path) ? current : Self.chosenRoot() }.value
+        guard found != current, Self.root == current else { return }
+        Self.root = found
+        reload()
+    }
+
+    /// Makes the library's folder if it isn't there. One chosen in Settings, only where it was: without
+    /// its disk or cloud, that would make a folder of the same path that isn't the library.
+    nonisolated private static func makeLibrary(at root: URL) throws {
+        guard !FileManager.default.fileExists(atPath: root.path) else { return }
+        let isChosen = root != defaultRoot && ProcessInfo.processInfo.environment["REPRISE_ROOT"] == nil
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: !isChosen)
     }
 
     /// Shows and saves the calls in `folder` from now on: the default folder for none. The calls
@@ -124,41 +166,57 @@ enum CalendarEvents {
         reload()
     }
 
+    /// The library's calls, and those not in it yet.
     private(set) var recordings: [Recording] = []
     /// The calls "Don't Save" was chosen for last, the latest first. Out of the library: not searched,
-    /// indexed, uploaded or transcribed. Their IDs begin with the hidden folder they're in, so their
+    /// indexed, uploaded or transcribed. Their IDs begin with the folder they're in, so their
     /// files are found as any call's, and none is taken for a call in the library.
     private(set) var discarded: [Recording] = []
-    private static let discardedFolder = ".discarded"
     /// The texts in the library and the prompt say how many too.
     static let discardedLimit = 5
     /// Read once, not on every keystroke of a search. `nil` inside: there's no transcript.
     @ObservationIgnored private var transcripts: [Recording.ID: String?] = [:]
     @ObservationIgnored private var phrases: [Recording.ID: Transcript?] = [:]
+    /// The calls on their way into the library. Their files are left alone; what's changed is written once they're there.
+    @ObservationIgnored private var moving: Set<Recording.ID> = []
+    var isMoving: Bool { !moving.isEmpty }
+    /// The IDs calls got as they were saved, by the ones they had: a view may still hold those.
+    @ObservationIgnored private var newIDs: [Recording.ID: Recording.ID] = [:]
 
     init() { reload() }
 
     func reload() {
         forgetTranscripts()
-        recordings = Self.calls(in: Self.root).sorted { $0.startedAt > $1.startedAt }
+        let onTheWay = recordings.filter { moving.contains($0.id) }
+        recordings = (Self.calls(in: Self.root) + Self.calls(inOwn: Self.unsavedFolder).filter { !moving.contains($0.id) } + onTheWay)
+            .sorted { $0.startedAt > $1.startedAt }
         reloadDiscarded()
         updateSpotlight()
     }
 
     private func reloadDiscarded() {
-        discarded = Self.calls(in: Self.root.appending(path: Self.discardedFolder, directoryHint: .isDirectory))
-            .map { call in
-                var call = call
-                call.id = "\(Self.discardedFolder)/\(call.id)"
-                return call
-            }
-            .sorted { ($0.discardedAt ?? 0) > ($1.discardedAt ?? 0) }
+        discarded = Self.calls(inOwn: Self.discardedFolder).sorted { ($0.discardedAt ?? 0) > ($1.discardedAt ?? 0) }
+    }
+
+    /// The call `id` was, under the ID it has now.
+    func current(_ id: Recording.ID) -> Recording? {
+        var id = id
+        while !recordings.contains(where: { $0.id == id }), let new = newIDs[id] { id = new }
+        return recordings.first { $0.id == id }
+    }
+
+    private static func calls(inOwn folder: String) -> [Recording] {
+        calls(in: local.appending(path: folder, directoryHint: .isDirectory)).map { call in
+            var call = call
+            call.id = "\(folder)/\(call.id)"
+            return call
+        }
     }
 
     private static func calls(in library: URL) -> [Recording] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        // Not hidden ones: a call being trimmed is put together in one, and the discarded calls are in another.
+        // Not hidden ones: a call being trimmed or copied in is put together in one.
         let folders = (try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
         return folders.compactMap { folder in
             var recording = try? decoder.decode(Recording.self, from: Data(contentsOf: folder.appending(path: "recording.json")))
@@ -189,8 +247,9 @@ enum CalendarEvents {
             // A discard can follow an index request before Spotlight has finished adding the call.
             await previous?.value
             let indexed = Set(UserDefaults.standard.stringArray(forKey: Self.indexedKey) ?? [])
-            let new = recordings.filter { !indexed.contains($0.id) }
-            let ids = recordings.map(\.id)
+            let saved = recordings.filter { !$0.isUnsaved }
+            let new = saved.filter { !indexed.contains($0.id) }
+            let ids = saved.map(\.id)
             let gone = indexed.subtracting(ids)
             guard !new.isEmpty || !gone.isEmpty else { return }
             let entities = new.map(entity)
@@ -208,7 +267,7 @@ enum CalendarEvents {
 
     /// The call as it is now: renamed, marked, finished or transcribed.
     private func index(_ recording: Recording) {
-        guard Self.indexesSpotlight else { return }
+        guard Self.indexesSpotlight, !recording.isUnsaved else { return }
         let entity = entity(of: recording)
         spotlightWork = Task { [previous = spotlightWork] in
             await previous?.value
@@ -218,16 +277,17 @@ enum CalendarEvents {
         }
     }
 
-    /// Creates the folder for a recording that is about to start.
-    func create(app: MeetingApp?, at date: Date) throws -> Recording {
+    /// Creates the folder for a recording that is about to start; in the library only for one added from a file.
+    func create(app: MeetingApp?, at date: Date, inLibrary: Bool = false) throws -> Recording {
         let stamp = date.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)", timeZone: .current, calendar: .current))
         let name = "\(stamp) \((app?.name ?? "Recording").replacingOccurrences(of: "/", with: "-"))" // a "/" would nest folders
-        try FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
+        let parent = inLibrary ? Self.root : Self.local.appending(path: Self.unsavedFolder, directoryHint: .isDirectory)
+        if inLibrary { try Self.makeLibrary(at: parent) } else { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
         // Two recordings within one second get two folders: in one, each would write over the other's sound.
         var id = name
         for copy in 2... {
             do {
-                try FileManager.default.createDirectory(at: Self.root.appending(path: id, directoryHint: .isDirectory), withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: parent.appending(path: id, directoryHint: .isDirectory), withIntermediateDirectories: false)
                 break
             } catch CocoaError.fileWriteFileExists {
                 id = "\(name) \(copy)"
@@ -236,7 +296,7 @@ enum CalendarEvents {
         let event = CalendarEvents.event(at: date)
         let title = event?.title.flatMap { $0.isEmpty ? nil : $0 } ?? app?.provisionalTitle ?? Self.genericTitle(for: app)
         let participants = event.map(CalendarEvents.participants)
-        return Recording(id: id, title: title, app: app, startedAt: date, duration: 0, hasVideo: false,
+        return Recording(id: inLibrary ? id : "\(Self.unsavedFolder)/\(id)", title: title, app: app, startedAt: date, duration: 0, hasVideo: false,
                          participants: participants?.isEmpty == false ? participants : nil)
     }
 
@@ -244,7 +304,7 @@ enum CalendarEvents {
         app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
     }
 
-    /// Saves the title chosen after a call and carries its files over to the named folder.
+    /// Saves the title chosen after a call and carries its files over to the named folder, beside the one it had.
     func moveFolder(of recording: Recording, named title: String) -> Recording {
         guard let index = recordings.firstIndex(where: { $0.id == recording.id }), !title.isEmpty else { return recording }
         var named = recordings[index]
@@ -285,6 +345,7 @@ enum CalendarEvents {
         }
 
         recordings[index] = moved
+        newIDs[recording.id] = moved.id
         transcripts.removeValue(forKey: recording.id)
         phrases.removeValue(forKey: recording.id)
         try? files.removeItem(at: recording.copiesFolder)
@@ -356,7 +417,7 @@ enum CalendarEvents {
         transcripts.removeValue(forKey: recording.id) // saved after a transcript is written
         phrases.removeValue(forKey: recording.id)
         do {
-            try Self.write(recording, into: recording.folder)
+            if !moving.contains(recording.id) { try Self.write(recording, into: recording.folder) }
         } catch {
             DebugLog.shared.write("library", "Recording metadata save failed for \(recording.id): \(error.localizedDescription)")
             return
@@ -408,7 +469,8 @@ enum CalendarEvents {
     /// it was goes to the Trash; returns where, for Undo, if the Trash said.
     func trim(_ recording: Recording, to range: ClosedRange<TimeInterval>) async throws -> URL? {
         let files = FileManager.default
-        let trimmed = Self.root.appending(path: ".\(recording.id) trimmed", directoryHint: .isDirectory) // hidden from the library
+        let folder = recording.folder
+        let trimmed = folder.deletingLastPathComponent().appending(path: ".\(folder.lastPathComponent) trimmed", directoryHint: .isDirectory) // hidden from the library
         try? files.removeItem(at: trimmed)
         try files.createDirectory(at: trimmed, withIntermediateDirectories: false)
         var cut = recording
@@ -468,14 +530,15 @@ enum CalendarEvents {
     }
 
     /// Deletes the early capture of calls nobody chose to record (Reprise quit while it asked):
-    /// a folder with an audio stream but no `recording.json`.
+    /// a folder with an audio stream but no `recording.json`. In the library too, where Reprise
+    /// recorded once.
     func deleteUnanswered() {
         let files = FileManager.default
-        for folder in (try? files.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil)) ?? [] {
+        let own = [Self.unsavedFolder, Self.discardedFolder].map { Self.local.appending(path: $0, directoryHint: .isDirectory) }
+        for folder in ([Self.root] + own).flatMap({ (try? files.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }) {
             let name = folder.lastPathComponent
-            if name.hasPrefix(Self.silenceTrimPrefix),
-               UUID(uuidString: String(name.dropFirst(Self.silenceTrimPrefix.count))) != nil {
-                // A quit during the cut or just after the swap can leave a staging folder.
+            if [Self.silenceTrimPrefix, Self.movePrefix].contains(where: { name.hasPrefix($0) && UUID(uuidString: String(name.dropFirst($0.count))) != nil }) {
+                // A quit during the cut or just after the swap can leave a staging folder, and so can one during a move.
                 try? files.removeItem(at: folder)
             } else if !files.fileExists(atPath: folder.appending(path: "recording.json").path),
                       files.fileExists(atPath: folder.appending(path: "audio.aac").path) {
@@ -696,7 +759,7 @@ enum CalendarEvents {
         let days = UserDefaults.standard.integer(forKey: Self.keepScreenKey)
         guard days > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-Double(days) * 86_400)
-        for var recording in recordings where recording.startedAt < cutoff && FileManager.default.fileExists(atPath: recording.videoURL.path) {
+        for var recording in recordings where !recording.isUnsaved && recording.startedAt < cutoff && FileManager.default.fileExists(atPath: recording.videoURL.path) {
             guard (try? FileManager.default.trashItem(at: recording.videoURL, resultingItemURL: nil)) != nil else { continue }
             log.notice("Moved the screen recording of \(recording.id, privacy: .public) to the Trash")
             DebugLog.shared.write("library", "Moved the screen recording of \(recording.id) to the Trash")
@@ -725,25 +788,90 @@ enum CalendarEvents {
         return trashed as URL?
     }
 
-    /// Moves the call out of the library, to the calls discarded last, and deletes those over the limit
-    /// for good. A call that can't be moved stays in the library.
+    // MARK: In and out of the library
+
+    /// Moves a call from the app's own folder into the library: one just saved, waiting, or discarded.
+    /// Returns it as it is there. A call that can't be moved stays where it was, whole.
+    func moveToLibrary(_ recording: Recording) async throws -> Recording {
+        moving.insert(recording.id)
+        defer { moving.remove(recording.id) }
+        await findLibrary()
+        let source = recording.folder, library = Self.root
+        let id: Recording.ID
+        do {
+            id = try await Task.detached { // a screen recording copied to another disk takes a while
+                try Self.makeLibrary(at: library)
+                return try Self.move(source, into: library)
+            }.value
+        } catch {
+            if let kept = recordings.first(where: { $0.id == recording.id }) { try? Self.write(kept, into: source) } // changed meanwhile
+            log.error("Could not move \(recording.id, privacy: .public) to the library, kept in \(source.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not move \(recording.id) to the library \(library.path), kept in \(source.path): \(error.localizedDescription)")
+            throw error
+        }
+        var saved = recordings.first { $0.id == recording.id } ?? recording // renamed or starred meanwhile
+        saved.id = id
+        saved.discardedAt = nil
+        newIDs[recording.id] = id
+        discarded.removeAll { $0.id == recording.id }
+        recordings.removeAll { $0.id == recording.id || $0.id == id }
+        recordings.insert(saved, at: recordings.firstIndex { $0.startedAt < saved.startedAt } ?? recordings.endIndex)
+        transcripts.removeValue(forKey: recording.id)
+        phrases.removeValue(forKey: recording.id)
+        try? FileManager.default.removeItem(at: recording.copiesFolder)
+        save(saved)
+        DebugLog.shared.write("library", "Moved \(recording.id) to the library as \(id)")
+        return saved
+    }
+
+    /// The discarded calls were in the hidden `.discarded` folder of the library once: moves them to
+    /// the app's own. All of them, even over the limit, which the next discarded call applies.
+    func moveOldDiscarded() async {
+        let old = Self.root.appending(path: ".discarded", directoryHint: .isDirectory)
+        let new = Self.local.appending(path: Self.discardedFolder, directoryHint: .isDirectory)
+        let found = await Task.detached {
+            let files = FileManager.default
+            guard let folders = try? files.contentsOfDirectory(at: old, includingPropertiesForKeys: [.isDirectoryKey]) else { return false }
+            for folder in folders where (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                if folder.lastPathComponent.hasPrefix(Self.movePrefix) { // moved already, and not deleted to the end
+                    try? files.removeItem(at: folder)
+                    continue
+                }
+                do {
+                    try files.createDirectory(at: new, withIntermediateDirectories: true)
+                    let name = try Self.move(folder, into: new, comparing: true)
+                    DebugLog.shared.write("library", "Moved discarded recording \(folder.lastPathComponent) out of the library as \(name)")
+                } catch {
+                    log.error("Could not move discarded \(folder.path, privacy: .public) out of the library: \(error.localizedDescription, privacy: .public)")
+                    DebugLog.shared.write("library", "Could not move discarded recording \(folder.path) out of the library: \(error.localizedDescription)")
+                }
+            }
+            if (try? files.contentsOfDirectory(atPath: old.path)) == [".DS_Store"] { try? files.removeItem(at: old.appending(path: ".DS_Store")) }
+            rmdir(old.path) // only when it's empty
+            return true
+        }.value
+        if found { reloadDiscarded() }
+    }
+
+    /// Moves the call to the calls discarded last, and deletes those over the limit for good. A call
+    /// that can't be moved stays where it was, marked, and is discarded at the next try.
     func discard(_ recording: Recording) {
         let files = FileManager.default
         if files.fileExists(atPath: recording.folder.path) { // else it's already gone
-            let call = recordings.first { $0.id == recording.id } ?? recording // renamed or starred while asked
-            var marked = call
+            var call = recordings.first { $0.id == recording.id } ?? recording // renamed or starred while asked
             // After the latest one even if the clock was set back: as the oldest, it would be deleted at once.
-            marked.discardedAt = max(Date.now.timeIntervalSince1970, (discarded.first?.discardedAt ?? 0) + 0.001)
+            call.discardedAt = max(Date.now.timeIntervalSince1970, (discarded.first?.discardedAt ?? 0) + 0.001)
             do {
-                try files.createDirectory(at: Self.root.appending(path: Self.discardedFolder, directoryHint: .isDirectory), withIntermediateDirectories: true)
+                let folder = Self.local.appending(path: Self.discardedFolder, directoryHint: .isDirectory)
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 // Before the move: interrupted after it, the call would have no place in the order.
-                try Self.write(marked, into: call.folder)
-                let id = try Self.move(call.folder, to: "\(Self.discardedFolder)/\(call.id)")
-                DebugLog.shared.write("library", "Moved discarded recording \(call.id) to \(id)")
+                try Self.write(call, into: call.folder)
+                let name = try Self.rename(call.folder, into: folder, as: call.folder.lastPathComponent)
+                DebugLog.shared.write("library", "Moved discarded recording \(call.id) to \(Self.discardedFolder)/\(name)")
             } catch {
-                try? Self.write(call, into: call.folder)
-                log.error("Could not discard \(call.id, privacy: .public), kept in the library: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("library", "Could not discard \(call.id), kept in the library: \(error.localizedDescription)")
+                if let index = recordings.firstIndex(where: { $0.id == call.id }) { recordings[index] = call }
+                log.error("Could not discard \(call.id, privacy: .public), kept where it was: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("library", "Could not discard \(call.id), kept where it was: \(error.localizedDescription)")
                 return
             }
         }
@@ -753,29 +881,13 @@ enum CalendarEvents {
         phrases.removeValue(forKey: recording.id)
         updateSpotlight()
         reloadDiscarded()
-        for old in discarded.dropFirst(Self.discardedLimit) { deleteDiscarded(old) }
-    }
-
-    /// Puts a discarded call back in the library. Returns it as it is there.
-    func restore(_ recording: Recording) throws -> Recording {
-        var restored = recording
-        do {
-            restored.id = try Self.move(recording.folder, to: recording.folder.lastPathComponent)
-        } catch {
-            log.error("Could not restore \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not restore \(recording.id): \(error.localizedDescription)")
-            throw error
-        }
-        restored.discardedAt = nil
-        try? Self.write(restored, into: restored.folder) // the mark means nothing in the library, if it stays
-        DebugLog.shared.write("library", "Restored discarded recording \(recording.id) as \(restored.id)")
-        reload()
-        return restored
+        for old in discarded.filter({ !moving.contains($0.id) }).dropFirst(Self.discardedLimit) { deleteDiscarded(old) }
     }
 
     /// Deletes a discarded call for good, not to the Trash.
     func deleteDiscarded(_ recording: Recording) {
-        guard discarded.contains(where: { $0.id == recording.id }) else { return } // never a call in the library
+        // Never a call in the library, nor one being restored.
+        guard discarded.contains(where: { $0.id == recording.id }), !moving.contains(recording.id) else { return }
         do {
             try FileManager.default.removeItem(at: recording.folder)
         } catch CocoaError.fileNoSuchFile {
@@ -789,26 +901,75 @@ enum CalendarEvents {
         DebugLog.shared.write("library", "Deleted discarded recording \(recording.id) for good")
     }
 
-    /// Moves a call's folder to `id` in the library, or to the first free name after it: never over
-    /// another call. Returns the ID it got.
-    private static func move(_ folder: URL, to id: String) throws -> String {
-        var free = id
-        for copy in 2... {
-            do {
-                try FileManager.default.moveItem(at: folder, to: root.appending(path: free, directoryHint: .isDirectory))
-                break
-            } catch CocoaError.fileWriteFileExists {
-                free = "\(id) \(copy)"
-            }
+    nonisolated private static let movePrefix = ".reprise-move-"
+
+    /// Moves a call's folder into `parent` under its name, or the first free one after it: never over
+    /// another call. Returns the name it got. To another disk it's copied under a hidden name, and gets
+    /// its own once it's all there; only then does the original go. `comparing`: always copied, and read
+    /// back first, for files a cloud may have only the names of.
+    nonisolated static func move(_ folder: URL, into parent: URL, comparing: Bool = false) throws -> String {
+        let name = folder.lastPathComponent
+        if !comparing, let moved = try? rename(folder, into: parent, as: name) { return moved }
+        let files = FileManager.default
+        let copy = parent.appending(path: "\(movePrefix)\(UUID())", directoryHint: .isDirectory)
+        let moved: String
+        do {
+            try files.copyItem(at: folder, to: copy)
+            if comparing, !files.contentsEqual(atPath: folder.path, andPath: copy.path) { throw CocoaError(.fileReadCorruptFile) }
+            // On the disk, not in its cache: the original goes next, and the power may too.
+            for file in try files.subpathsOfDirectory(atPath: copy.path) { try flush(copy.appending(path: file)) }
+            try flush(copy)
+            moved = try rename(copy, into: parent, as: name)
+        } catch {
+            try? files.removeItem(at: copy)
+            throw error
         }
-        return free
+        try? flush(parent)
+        // Hidden first: deleted halfway, it would be taken for a call.
+        let gone = folder.deletingLastPathComponent().appending(path: "\(movePrefix)\(UUID())", directoryHint: .isDirectory)
+        do { try files.moveItem(at: folder, to: gone) } catch {
+            try? files.removeItem(at: parent.appending(path: moved, directoryHint: .isDirectory)) // or the call would be there twice
+            throw error
+        }
+        do { try files.removeItem(at: gone) } catch { // the next launch tries again
+            log.error("Could not delete \(folder.path, privacy: .public) after it was copied: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not delete \(folder.path) after it was copied to \(parent.path): \(error.localizedDescription)")
+        }
+        return moved
+    }
+
+    /// Renames within a disk, at once and whole, to the first free name. Fails to another disk.
+    nonisolated private static func rename(_ folder: URL, into parent: URL, as name: String) throws -> String {
+        var free = name, copy = 2
+        while true {
+            let target = parent.appending(path: free, directoryHint: .isDirectory).path
+            if renamex_np(folder.path, target, UInt32(RENAME_EXCL)) == 0 { return free }
+            var failure = errno
+            if failure == ENOTSUP || failure == EINVAL { // a server or an old format: looked at first, then renamed
+                failure = Darwin.access(target, F_OK) == 0 ? EEXIST : Darwin.rename(folder.path, target) == 0 ? 0 : errno
+                if failure == 0 { return free }
+            }
+            guard failure == EEXIST || failure == ENOTEMPTY else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            free = "\(name) \(copy)"
+            copy += 1
+        }
+    }
+
+    nonisolated private static func flush(_ file: URL) throws {
+        let descriptor = open(file.path, O_RDONLY)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        // Not every server or format can; the copy itself went through.
+        guard fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 || [ENOTSUP, EINVAL].contains(errno) else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     func revealInFinder(_ recording: Recording? = nil) {
         if let recording {
             NSWorkspace.shared.activateFileViewerSelecting([recording.hasVideo ? recording.videoURL : recording.audioURL])
         } else {
-            try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
+            try? Self.makeLibrary(at: Self.root)
             NSWorkspace.shared.open(Self.root)
         }
     }

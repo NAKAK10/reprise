@@ -559,6 +559,16 @@
         }
       }
     },
+    "Couldn't move the call to the library. Reprise keeps it and tries again later. %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось перенести звонок в медиатеку. Reprise хранит его и попробует позже. %@"
+          }
+        }
+      }
+    },
     "Couldn't prepare the audio for upload." : {
       "localizations" : {
         "ru" : {
@@ -1278,6 +1288,16 @@
         }
       }
     },
+    "Not in the library folder" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не в папке медиатеки"
+          }
+        }
+      }
+    },
     "Not this time" : {
       "localizations" : {
         "ru" : {
@@ -1844,6 +1864,16 @@
         }
       }
     },
+    "Reprise keeps the last 5 calls you don't save, outside the library folder." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последние 5 несохранённых звонков Reprise хранит вне папки медиатеки."
+          }
+        }
+      }
+    },
     "Reprise needs microphone access" : {
       "localizations" : {
         "ru" : {
@@ -2334,16 +2364,6 @@
         }
       }
     },
-    "The library keeps the last 5 calls you don't save." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Последние 5 несохранённых звонков остаются в библиотеке."
-          }
-        }
-      }
-    },
     "The recording stopped getting sound. Check the microphone and the free disk space." : {
       "localizations" : {
         "ru" : {
@@ -2390,6 +2410,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Сохранённых звонков пока нет."
+          }
+        }
+      }
+    },
+    "This call isn't in the library folder yet. Reprise keeps it on this Mac and tries again at the next start." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этого звонка ещё нет в папке медиатеки. Reprise хранит его на этом Mac и попробует снова при следующем запуске."
           }
         }
       }
