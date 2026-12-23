@@ -569,6 +569,16 @@
         }
       }
     },
+    "Couldn't restore the call: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось восстановить звонок: %@"
+          }
+        }
+      }
+    },
     "Couldn't save the library folder." : {
       "localizations" : {
         "ru" : {
@@ -615,6 +625,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Дата"
+          }
+        }
+      }
+    },
+    "Delete Permanently" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить навсегда"
+          }
+        }
+      }
+    },
+    "Delete “%@” permanently?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить «%@» навсегда?"
           }
         }
       }
@@ -1538,6 +1568,16 @@
         }
       }
     },
+    "Recently Discarded" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Недавно отклонённые"
+          }
+        }
+      }
+    },
     "Record" : {
       "localizations" : {
         "ru" : {
@@ -1890,6 +1930,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Обязателен, кроме локальных серверов"
+          }
+        }
+      }
+    },
+    "Restore" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Восстановить"
           }
         }
       }
@@ -2284,6 +2334,16 @@
         }
       }
     },
+    "The library keeps the last 5 calls you don't save." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Последние 5 несохранённых звонков остаются в библиотеке."
+          }
+        }
+      }
+    },
     "The recording stopped getting sound. Check the microphone and the free disk space." : {
       "localizations" : {
         "ru" : {
@@ -2660,6 +2720,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Звонок можно будет прослушать через мгновение."
+          }
+        }
+      }
+    },
+    "You can't undo this." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это действие нельзя отменить."
+          }
+        }
+      }
+    },
+    "You chose not to save this call. Reprise keeps the last 5 such calls, then deletes them for good." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы решили не сохранять этот звонок. Reprise хранит последние 5 таких звонков, а более старые удаляет навсегда."
           }
         }
       }

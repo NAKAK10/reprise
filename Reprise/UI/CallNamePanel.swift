@@ -128,6 +128,9 @@ private struct CallNameView: View {
             Text("Enter to save · Esc to save with the default title")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("The library keeps the last 5 calls you don't save.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Don't Save") { submit(.discard) }

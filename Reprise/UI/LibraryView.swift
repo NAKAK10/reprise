@@ -11,6 +11,8 @@ struct LibraryView: View {
     @State private var favoritesOnly = false
     /// Only the calls with this participant.
     @State private var person: String?
+    /// The discarded call to delete for good, while asked about it.
+    @State private var deleting: Recording?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.undoManager) private var undoManager
 
@@ -23,6 +25,15 @@ struct LibraryView: View {
                     Section(section.title) {
                         ForEach(section.recordings) { recording in
                             RecordingRow(recording: recording, isLive: model.isLive(recording), isSaving: model.saving.contains(recording.id))
+                                .tag(recording.id)
+                        }
+                    }
+                }
+                // Not among what's searched or filtered: they aren't in the library.
+                if !model.store.discarded.isEmpty, search.isEmpty, !favoritesOnly, person == nil {
+                    Section("Recently Discarded") {
+                        ForEach(model.store.discarded) { recording in
+                            RecordingRow(recording: recording, isLive: false, isSaving: false, isDiscarded: true)
                                 .tag(recording.id)
                         }
                     }
@@ -42,7 +53,18 @@ struct LibraryView: View {
                     Divider()
                     Button("Move to Trash", role: .destructive) { model.delete(recording, shown: shown, undo: undoManager) }
                         .disabled(model.isLive(recording))
+                } else if let recording = model.store.discarded.first(where: { ids.contains($0.id) }) {
+                    Button("Restore") { model.restore(recording) }
+                    Divider()
+                    Button("Delete Permanently", role: .destructive) { deleting = recording }
                 }
+            }
+            // Asked, unlike Move to Trash: nothing brings it back.
+            .alert(Text("Delete “\(deleting?.title ?? "")” permanently?"), isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, presenting: deleting) { recording in
+                Button("Delete Permanently", role: .destructive) { model.deleteDiscarded(recording) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("You can't undo this.")
             }
             .focused($listFocused)
             .defaultFocus($listFocused, true) // not the title field, which would select itself
@@ -97,6 +119,10 @@ struct LibraryView: View {
             if let selected {
                 RecordingDetail(recording: selected, shown: shown, model: model, search: search)
                     .id("\(selected.id) \(selected.duration)") // duration is set when the file is finalized
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+            } else if let discarded = model.store.discarded.first(where: { $0.id == model.selection }) {
+                DiscardedDetail(recording: discarded, model: model)
+                    .id(discarded.id)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
             } else if model.store.recordings.isEmpty {
                 ContentUnavailableView {
@@ -171,10 +197,11 @@ private struct RecordingRow: View {
     let recording: Recording
     let isLive: Bool
     let isSaving: Bool
+    var isDiscarded = false
 
     var body: some View {
         // Into Mail, Finder or another app, as from Finder; not while it's still being written.
-        if isLive { row } else { row.draggable(CallFile(recording)) }
+        if isLive || isDiscarded { row } else { row.draggable(CallFile(recording)) }
     }
 
     private var row: some View {
@@ -185,6 +212,8 @@ private struct RecordingRow: View {
                 Group {
                     if isLive {
                         Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(isSaving ? Text("Saving…") : Text("Recording").foregroundStyle(.red))")
+                    } else if isDiscarded { // under no day of its own
+                        Text("\(recording.startedAt, format: .dateTime.day().month().hour().minute()) · \(recording.duration.clock)")
                     } else {
                         Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(recording.duration.clock)")
                     }
@@ -361,6 +390,56 @@ private struct RecordingDetail: View {
     }
 }
 
+/// A discarded call: played to hear what it is, and restored. What else a call can do waits until it's
+/// back in the library.
+private struct DiscardedDetail: View {
+    let recording: Recording
+    let model: AppModel
+    @State private var player: Player? // see RecordingDetail
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 14) {
+                    AppIcon(app: recording.app, size: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(recording.title).font(.system(.title, weight: .bold))
+                        Text([recording.app?.name ?? String(localized: "Recording"), recording.startedAt.formatted(date: .long, time: .shortened), recording.duration.clock].joined(separator: " · "))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack(spacing: 12) {
+                    Text("You chose not to save this call. Reprise keeps the last 5 such calls, then deletes them for good.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Restore", systemImage: "arrow.uturn.backward") { model.restore(recording) }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.large)
+                }
+                .padding(20)
+                .background(.background.secondary, in: .rect(cornerRadius: 22))
+                if let player {
+                    if recording.hasVideo {
+                        VideoPlayer(player: player.avPlayer)
+                            .aspectRatio(16 / 10, contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: 16))
+                            .shadow(color: .black.opacity(0.15), radius: 20, y: 10)
+                    }
+                    PlayerCard(player: player, recording: recording, model: model, canTrim: false)
+                        .tint(.primary)
+                }
+            }
+            .padding(32)
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear {
+            if player == nil { player = Player(url: recording.hasVideo ? recording.videoURL : recording.audioURL) }
+        }
+        .onDisappear { player?.pause() }
+    }
+}
+
 /// A call still being recorded, or saved after the stop, has nothing to play yet.
 private struct LiveCard: View {
     let model: AppModel
@@ -484,6 +563,7 @@ private struct PlayerCard: View {
     let player: Player
     let recording: Recording
     let model: AppModel
+    var canTrim = true
     /// The part being trimmed or shared, while it is.
     @State private var part: ClosedRange<TimeInterval>?
     @Environment(\.undoManager) private var undoManager
@@ -586,12 +666,14 @@ private struct PlayerCard: View {
             // Trimming and the speed ride on the sides so play stays in the true center.
             .frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {
-                Button("Trim or Share a Part", systemImage: "scissors") { part = 0...player.duration }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                    .keyboardShortcut("t") // as in QuickTime Player
-                    .disabled(player.duration <= 1)
-                    .help("Trim or share a part")
+                if canTrim {
+                    Button("Trim or Share a Part", systemImage: "scissors") { part = 0...player.duration }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glass).buttonBorderShape(.circle)
+                        .keyboardShortcut("t") // as in QuickTime Player
+                        .disabled(player.duration <= 1)
+                        .help("Trim or share a part")
+                }
             }
             .overlay(alignment: .trailing) {
                 Menu {

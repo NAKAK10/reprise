@@ -24,6 +24,9 @@ struct Recording: Codable, Identifiable, Equatable {
     var participants: [String]?
     /// In Favorites. Not written when it isn't.
     var favorite: Bool?
+    /// When "Don't Save" was chosen, in seconds since 1970: a date is written in whole seconds, and
+    /// two calls discarded within one would lose their order. Not written for a call in the library.
+    var discardedAt: TimeInterval?
 
     var folder: URL { RecordingStore.root.appending(path: id, directoryHint: .isDirectory) }
     var finalAudioURL: URL { folder.appending(path: "audio.m4a") }
@@ -122,6 +125,13 @@ enum CalendarEvents {
     }
 
     private(set) var recordings: [Recording] = []
+    /// The calls "Don't Save" was chosen for last, the latest first. Out of the library: not searched,
+    /// indexed, uploaded or transcribed. Their IDs begin with the hidden folder they're in, so their
+    /// files are found as any call's, and none is taken for a call in the library.
+    private(set) var discarded: [Recording] = []
+    private static let discardedFolder = ".discarded"
+    /// The texts in the library and the prompt say how many too.
+    static let discardedLimit = 5
     /// Read once, not on every keystroke of a search. `nil` inside: there's no transcript.
     @ObservationIgnored private var transcripts: [Recording.ID: String?] = [:]
     @ObservationIgnored private var phrases: [Recording.ID: Transcript?] = [:]
@@ -130,18 +140,31 @@ enum CalendarEvents {
 
     func reload() {
         forgetTranscripts()
+        recordings = Self.calls(in: Self.root).sorted { $0.startedAt > $1.startedAt }
+        reloadDiscarded()
+        updateSpotlight()
+    }
+
+    private func reloadDiscarded() {
+        discarded = Self.calls(in: Self.root.appending(path: Self.discardedFolder, directoryHint: .isDirectory))
+            .map { call in
+                var call = call
+                call.id = "\(Self.discardedFolder)/\(call.id)"
+                return call
+            }
+            .sorted { ($0.discardedAt ?? 0) > ($1.discardedAt ?? 0) }
+    }
+
+    private static func calls(in library: URL) -> [Recording] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        // Not hidden ones: a call being trimmed is put together in one.
-        let folders = (try? FileManager.default.contentsOfDirectory(at: Self.root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
-        recordings = folders
-            .compactMap { folder in
-                var recording = try? decoder.decode(Recording.self, from: Data(contentsOf: folder.appending(path: "recording.json")))
-                recording?.id = folder.lastPathComponent // a folder copied or renamed in Finder is that folder, not the one it came from
-                return recording
-            }
-            .sorted { $0.startedAt > $1.startedAt }
-        updateSpotlight()
+        // Not hidden ones: a call being trimmed is put together in one, and the discarded calls are in another.
+        let folders = (try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return folders.compactMap { folder in
+            var recording = try? decoder.decode(Recording.self, from: Data(contentsOf: folder.appending(path: "recording.json")))
+            recording?.id = folder.lastPathComponent // a folder copied or renamed in Finder is that folder, not the one it came from
+            return recording
+        }
     }
 
     /// With its transcript read for it, not kept: Spotlight and Shortcuts ask in the background,
@@ -702,23 +725,83 @@ enum CalendarEvents {
         return trashed as URL?
     }
 
+    /// Moves the call out of the library, to the calls discarded last, and deletes those over the limit
+    /// for good. A call that can't be moved stays in the library.
     func discard(_ recording: Recording) {
         let files = FileManager.default
-        for folder in [recording.folder, recording.copiesFolder] {
+        if files.fileExists(atPath: recording.folder.path) { // else it's already gone
+            let call = recordings.first { $0.id == recording.id } ?? recording // renamed or starred while asked
+            var marked = call
+            // After the latest one even if the clock was set back: as the oldest, it would be deleted at once.
+            marked.discardedAt = max(Date.now.timeIntervalSince1970, (discarded.first?.discardedAt ?? 0) + 0.001)
             do {
-                try files.removeItem(at: folder)
-            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
-                // The folder is already gone, or no copies were made.
+                try files.createDirectory(at: Self.root.appending(path: Self.discardedFolder, directoryHint: .isDirectory), withIntermediateDirectories: true)
+                // Before the move: interrupted after it, the call would have no place in the order.
+                try Self.write(marked, into: call.folder)
+                let id = try Self.move(call.folder, to: "\(Self.discardedFolder)/\(call.id)")
+                DebugLog.shared.write("library", "Moved discarded recording \(call.id) to \(id)")
             } catch {
-                log.error("Could not remove \(folder.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("recording", "Could not remove \(folder.path): \(error.localizedDescription)")
+                try? Self.write(call, into: call.folder)
+                log.error("Could not discard \(call.id, privacy: .public), kept in the library: \(error.localizedDescription, privacy: .public)")
+                DebugLog.shared.write("library", "Could not discard \(call.id), kept in the library: \(error.localizedDescription)")
+                return
             }
         }
-        guard !files.fileExists(atPath: recording.folder.path) else { return }
+        try? files.removeItem(at: recording.copiesFolder)
         recordings.removeAll { $0.id == recording.id }
         transcripts.removeValue(forKey: recording.id)
         phrases.removeValue(forKey: recording.id)
         updateSpotlight()
+        reloadDiscarded()
+        for old in discarded.dropFirst(Self.discardedLimit) { deleteDiscarded(old) }
+    }
+
+    /// Puts a discarded call back in the library. Returns it as it is there.
+    func restore(_ recording: Recording) throws -> Recording {
+        var restored = recording
+        do {
+            restored.id = try Self.move(recording.folder, to: recording.folder.lastPathComponent)
+        } catch {
+            log.error("Could not restore \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not restore \(recording.id): \(error.localizedDescription)")
+            throw error
+        }
+        restored.discardedAt = nil
+        try? Self.write(restored, into: restored.folder) // the mark means nothing in the library, if it stays
+        DebugLog.shared.write("library", "Restored discarded recording \(recording.id) as \(restored.id)")
+        reload()
+        return restored
+    }
+
+    /// Deletes a discarded call for good, not to the Trash.
+    func deleteDiscarded(_ recording: Recording) {
+        guard discarded.contains(where: { $0.id == recording.id }) else { return } // never a call in the library
+        do {
+            try FileManager.default.removeItem(at: recording.folder)
+        } catch CocoaError.fileNoSuchFile {
+            // Already gone.
+        } catch {
+            log.error("Could not delete \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not delete discarded recording \(recording.id): \(error.localizedDescription)")
+            return
+        }
+        discarded.removeAll { $0.id == recording.id }
+        DebugLog.shared.write("library", "Deleted discarded recording \(recording.id) for good")
+    }
+
+    /// Moves a call's folder to `id` in the library, or to the first free name after it: never over
+    /// another call. Returns the ID it got.
+    private static func move(_ folder: URL, to id: String) throws -> String {
+        var free = id
+        for copy in 2... {
+            do {
+                try FileManager.default.moveItem(at: folder, to: root.appending(path: free, directoryHint: .isDirectory))
+                break
+            } catch CocoaError.fileWriteFileExists {
+                free = "\(id) \(copy)"
+            }
+        }
+        return free
     }
 
     func revealInFinder(_ recording: Recording? = nil) {

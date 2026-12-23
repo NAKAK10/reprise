@@ -425,19 +425,25 @@ enum IslandState: Equatable {
             default: show(.saved(named), for: .seconds(5))
             }
         }
+        processSaved(named)
+    }
+
+    /// What follows once a call is in the library to stay, just saved or restored: the echo taken out,
+    /// the transcription, the shortcut and the upload, as Settings have them.
+    private func processSaved(_ recording: Recording) {
         DriveUploads.shared.retryPending()
-        let folder = named.folder
+        let folder = recording.folder
         let afterTranscription: (Recording) -> Void = { _ in
             Task {
                 await Shortcut.runAfterCall(in: folder)
                 DriveUploads.shared.enqueue(folder)
             }
         }
-        cancelEcho(in: named) { [self] in
+        cancelEcho(in: recording) { [self] in
             if UserDefaults.standard.bool(forKey: TranscriptionSettings.autoKey), TranscriptionSettings.service != nil {
-                transcribe(named, then: afterTranscription)
+                transcribe(recording, then: afterTranscription)
             } else {
-                afterTranscription(named)
+                afterTranscription(recording)
             }
         }
     }
@@ -629,6 +635,24 @@ enum IslandState: Equatable {
             model.selection = recording.id
         }
         undo?.setActionName(String(localized: "Move to Trash"))
+    }
+
+    /// Puts a discarded call back in the library, and goes on as if it had been saved.
+    func restore(_ recording: Recording) {
+        do {
+            let restored = try store.restore(recording)
+            log.notice("Recording restored: \(restored.id, privacy: .public)")
+            selection = restored.id
+            processSaved(restored)
+        } catch {
+            show(.problem(String(localized: "Couldn't restore the call: \(error.localizedDescription)")), for: .seconds(6))
+        }
+    }
+
+    func deleteDiscarded(_ recording: Recording) {
+        let next = Self.next(after: recording.id, in: store.discarded.map(\.id))
+        store.deleteDiscarded(recording)
+        if selection == recording.id, !store.discarded.contains(where: { $0.id == recording.id }) { selection = next }
     }
 
     /// Cuts the call down to `range`; Edit > Undo puts the call as it was back.
