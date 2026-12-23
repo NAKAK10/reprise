@@ -573,6 +573,29 @@ struct TranscriptionServiceTests {
         #expect(!relaunched.recordings.contains { recording in calls.contains { $0.id == recording.id } })
     }
 
+    /// The menu bar's Recent: saved and discarded calls together, by when they were recorded.
+    @Test func recentMixesSavedAndDiscardedCalls() async throws {
+        let files = FileManager.default
+        try? files.removeItem(at: discardedFolder)
+        store.reload()
+        // Later than any call another test left.
+        let calls = try (0..<7).map { try call(titled: "Call \($0)", at: .now + 3600 - Double($0) * 60) }
+        defer { for folder in calls.map(\.folder) + [discardedFolder] { try? files.removeItem(at: folder) } }
+        for number in [3, 1, 6] { store.discard(calls[number]) } // not in the order they were recorded
+
+        #expect(store.recent(5).map(\.title) == (0..<5).map { "Call \($0)" })
+        #expect(store.recent(5).map(\.isDiscarded) == [false, true, false, true, false])
+        #expect(store.recent(5).filter(\.isUnsaved).map(\.title) == ["Call 0", "Call 2", "Call 4"]) // not in the library yet
+
+        let restored = try await store.moveToLibrary(#require(store.discarded.first { $0.title == "Call 1" }))
+        defer { try? files.removeItem(at: restored.folder) }
+        #expect(store.recent(5).map(\.title) == (0..<5).map { "Call \($0)" })
+        #expect(!store.recent(5)[1].isDiscarded && !store.recent(5)[1].isUnsaved)
+
+        try store.deleteDiscarded(#require(store.discarded.first { $0.title == "Call 3" }))
+        #expect(store.recent(5).map(\.title) == [0, 1, 2, 4, 5].map { "Call \($0)" })
+    }
+
     @Test func restoringPutsTheCallInTheLibrary() async throws {
         let files = FileManager.default
         try? files.removeItem(at: discardedFolder)

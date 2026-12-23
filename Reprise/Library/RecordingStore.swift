@@ -33,6 +33,8 @@ struct Recording: Codable, Identifiable, Equatable {
     var folder: URL { (id.contains("/") ? RecordingStore.local : RecordingStore.root).appending(path: id, directoryHint: .isDirectory) }
     /// Not in the library: being recorded or asked about, or waiting for the library to take it.
     var isUnsaved: Bool { id.hasPrefix("\(RecordingStore.unsavedFolder)/") }
+    /// "Don't Save" was chosen for it, and it's among the calls kept to restore.
+    var isDiscarded: Bool { id.hasPrefix("\(RecordingStore.discardedFolder)/") }
     var finalAudioURL: URL { folder.appending(path: "audio.m4a") }
     var partialAudioURL: URL { folder.appending(path: "audio.aac") }
     /// Whichever audio file exists: the finished `.m4a`, or the in-progress stream.
@@ -114,7 +116,7 @@ enum CalendarEvents {
     /// In `local`: the calls being recorded, asked about, or waiting for the library to take them.
     nonisolated static let unsavedFolder = "unsaved"
     /// In `local`: the calls "Don't Save" was chosen for.
-    nonisolated private static let discardedFolder = "discarded"
+    nonisolated fileprivate static let discardedFolder = "discarded"
 
     nonisolated private static func chosenRoot() -> URL {
         if let scratch = ProcessInfo.processInfo.environment["REPRISE_ROOT"] { return URL(filePath: scratch, directoryHint: .isDirectory) }
@@ -174,6 +176,11 @@ enum CalendarEvents {
     private(set) var discarded: [Recording] = []
     /// The texts in the library and the prompt say how many too.
     static let discardedLimit = 5
+    /// The calls recorded last, the latest first, whether they were saved or discarded.
+    func recent(_ count: Int) -> [Recording] {
+        // `recordings` are in this order already; `discarded` are by when they were discarded.
+        Array((recordings.prefix(count) + discarded).sorted { $0.startedAt > $1.startedAt }.prefix(count))
+    }
     /// Read once, not on every keystroke of a search. `nil` inside: there's no transcript.
     @ObservationIgnored private var transcripts: [Recording.ID: String?] = [:]
     @ObservationIgnored private var phrases: [Recording.ID: Transcript?] = [:]

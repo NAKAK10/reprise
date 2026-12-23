@@ -40,7 +40,7 @@ struct MenuBarView: View {
                 }
             }
 
-            let recent = model.store.recordings.prefix(3)
+            let recent = model.store.recent(5)
             if !recent.isEmpty {
                 MenuDivider()
                 Text("Recent")
@@ -49,7 +49,7 @@ struct MenuBarView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 2)
                 ForEach(recent) { recording in
-                    Button { open(recording) } label: { RecentRow(recording: recording, isLive: model.isLive(recording), now: now) }
+                    Button { open(recording) } label: { RecentRow(recording: recording, isLive: model.isLive(recording), isSaving: model.saving.contains(recording.id), now: now) }
                 }
             }
 
@@ -171,24 +171,46 @@ private struct MenuDivider: View {
 private struct RecentRow: View {
     let recording: Recording
     let isLive: Bool
+    let isSaving: Bool
     let now: Date
 
     var body: some View {
         HStack(spacing: 10) {
             AppIcon(app: recording.app, size: 26)
+                .opacity(recording.isDiscarded ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 0) {
-                Text(recording.title).lineLimit(1)
-                // Its length is only known once it's saved. One started since the panel opened reads "now", not "in 5 seconds".
-                Text("\(max(now, recording.startedAt).formatted(Date.AnchoredRelativeFormatStyle(anchor: recording.startedAt, presentation: .named))) · \(isLive ? Text("Recording").foregroundStyle(.red) : Text(recording.duration.clock))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if recording.hasVideo {
-                Image(systemName: "display").font(.caption).foregroundStyle(.tertiary)
-                    .help("Includes a screen recording")
-                    .accessibilityLabel("Includes a screen recording") // not "display"
+                HStack(spacing: 6) {
+                    Text(recording.title).lineLimit(1)
+                        .foregroundStyle(recording.isDiscarded ? .secondary : .primary)
+                    Spacer(minLength: 0)
+                    if recording.hasVideo {
+                        Image(systemName: "display").font(.caption).foregroundStyle(.tertiary)
+                            .help("Includes a screen recording")
+                            .accessibilityLabel("Includes a screen recording") // not "display"
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(details).lineLimit(1)
+                    Spacer(minLength: 0)
+                    status.fixedSize() // the time gives way, not this
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var details: String {
+        // One started since the panel opened reads "now", not "in 5 seconds".
+        let started = max(now, recording.startedAt).formatted(Date.AnchoredRelativeFormatStyle(anchor: recording.startedAt, presentation: .named))
+        // Its length is only known once it's saved; one waiting for the library has a longer status instead.
+        return isLive || recording.isUnsaved ? started : "\(started) · \(recording.duration.clock)"
+    }
+
+    /// In words, as in the library's list: "Saved" is only a call that's in the library to stay.
+    private var status: Text {
+        if isLive { return isSaving ? Text("Saving…") : Text("Recording").foregroundStyle(.red) }
+        if recording.isUnsaved { return Text("Not in the library folder").foregroundStyle(.orange) }
+        return recording.isDiscarded ? Text("Not Saved") : Text("Saved")
     }
 }
 

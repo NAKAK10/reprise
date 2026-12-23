@@ -1298,6 +1298,16 @@
         }
       }
     },
+    "Not Saved" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не сохранено"
+          }
+        }
+      }
+    },
     "Not this time" : {
       "localizations" : {
         "ru" : {
