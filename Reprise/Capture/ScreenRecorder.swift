@@ -4,13 +4,14 @@ import Synchronization
 import VideoToolbox
 
 /// Records the display that shows the call (minus Reprise's own windows) to a HEVC movie
-/// without sound: the store gives it the call's sound from `audio.m4a` when the recording
-/// stops, so nothing captures the microphone or the Mac's sound a second time.
+/// without sound, from the start of the call or from any moment of it: the store gives it the
+/// call's sound from `audio.m4a` when the recording stops, so nothing captures the microphone or
+/// the Mac's sound a second time.
 ///
 /// Its own writer, because `SCRecordingOutput` takes no bitrate: it wrote 9–47 Mbit/s where
 /// HEVC at quality 0.65 writes 0.5–6 and looks the same. The movie goes to disk in 5-second
 /// fragments, so a crash costs only its last seconds.
-nonisolated final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     /// macOS stopped the capture before `stop()`: a display went away, or someone stopped it from the menu bar.
     var onStop: @Sendable (Error) -> Void = { _ in }
     private var stream: SCStream?
@@ -22,7 +23,7 @@ nonisolated final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelega
     /// Host time of the movie's first frame.
     var startHostTime: UInt64? { started.withLock { $0 } }
 
-    static var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
+    class var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Records the display that shows the call: the one under the window of the call's tab, or the
     /// call app's largest window, otherwise the one with the menu bar.

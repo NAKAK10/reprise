@@ -5,6 +5,7 @@ import CoreAudio
 import CoreSpotlight
 import EventKit
 import SwiftUI
+import Synchronization
 import Testing
 @testable import Reprise
 
@@ -607,6 +608,29 @@ private actor HeldReads {
     }
 }
 
+/// Records no screen: its start leaves a file, and lasts until the test ends it.
+nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable {
+    override class var hasPermission: Bool { true }
+    private let counts = Mutex((starts: 0, stops: 0))
+    private let (started, begin) = AsyncStream.makeStream(of: Void.self)
+    private let (finished, finish) = AsyncThrowingStream.makeStream(of: Void.self)
+
+    var starts: Int { counts.withLock { $0.starts } }
+    var stops: Int { counts.withLock { $0.stops } }
+
+    override func start(url: URL, showing app: MeetingApp?) async throws {
+        counts.withLock { $0.starts += 1 }
+        try Data([1]).write(to: url)
+        begin.finish()
+        for try await _ in finished {}
+    }
+
+    override func stop() async { counts.withLock { $0.stops += 1 } }
+
+    func isStarting() async { for await _ in started {} }
+    func finishStart(throwing error: Error? = nil) { finish.finish(throwing: error) }
+}
+
 /// One at a time: they look at what gets into the one scratch library, and lock it.
 @MainActor @Suite(.serialized) struct RecordingStoreTests {
     let store = RecordingStore()
@@ -1047,8 +1071,9 @@ private actor HeldReads {
 
     /// The movie plays the call from its first second: the sound from before the screen recording
     /// began too, over the first frame, then the picture where it was recorded.
-    @Test func movieGetsTheCallsSound() async throws {
-        let recording = try await screenRecording(movieStart: 0.5)
+    /// Also when the screen was added in the middle of the call.
+    @Test(arguments: [(0.5, 1), (25.4, 15)]) func movieGetsTheCallsSound(movieStart: Double, seconds: Int) async throws {
+        let recording = try await screenRecording(movieStart: movieStart, seconds: seconds)
         defer { try? FileManager.default.removeItem(at: recording.folder) }
         #expect(await store.finalize(recording).hasVideo)
         #expect(!FileManager.default.fileExists(atPath: recording.partialAudioURL.path))
@@ -1057,13 +1082,17 @@ private actor HeldReads {
         let sound = try await movie.loadTracks(withMediaType: .audio)
         #expect(sound.count == 1)
         let heard = try await #require(sound.first).load(.timeRange)
-        #expect(heard.start == .zero && abs(heard.duration.seconds - 1.5) < 0.03) // the early half second, then the picture's second
+        #expect(heard.start == .zero && abs(heard.duration.seconds - movieStart - Double(seconds)) < 0.03) // from before the picture, then the picture's
         let frames = AVAssetImageGenerator(asset: movie)
         frames.requestedTimeToleranceBefore = .zero
         frames.requestedTimeToleranceAfter = .zero
         #expect(try await frames.image(at: .zero).actualTime == .zero) // the first frame, not black
-        let second = try await frames.image(at: CMTime(value: 55, timescale: 100)).actualTime.seconds
-        #expect(abs(second - (0.5 + 1.0 / 30)) < 0.002) // the second frame, as far into the sound as it was recorded
+        // The second frame and one near the end, as far into the sound as they were recorded.
+        for frame in [1, 30 * seconds - 5] {
+            let recorded = movieStart + Double(frame) / 30
+            let shown = try await frames.image(at: CMTime(seconds: recorded + 0.015, preferredTimescale: 48_000)).actualTime.seconds
+            #expect(abs(shown - recorded) < 0.002)
+        }
     }
 
     /// A crash before the movie's start was known: the call's sound plays, not a silent movie.
@@ -1072,6 +1101,86 @@ private actor HeldReads {
         defer { try? FileManager.default.removeItem(at: recording.folder) }
         #expect(await store.finalize(recording).hasVideo == false)
         #expect(FileManager.default.fileExists(atPath: recording.videoURL.path)) // still in the folder
+    }
+
+    /// The screen added mid-call: once, however often it's asked for, and only to this recording.
+    @Test func screenIsAddedOnce() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        let setting = model.recordScreen
+        #expect(model.canAddScreen)
+        model.addScreen()
+        #expect(!model.canAddScreen)
+        model.addScreen()
+        await screen.isStarting()
+        #expect(model.session?.recording.hasVideo == false && model.session?.screen == nil)
+        screen.finishStart()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        #expect(model.session?.screen === screen && !model.canAddScreen)
+        #expect(model.store.current(recording.id)?.hasVideo == true)
+        model.addScreen()
+        #expect(screen.starts == 1 && screen.stops == 0 && model.recordScreen == setting)
+
+        await model.stopRecording()
+        #expect(screen.stops == 1)
+        let saved = try #require(model.store.current(recording.id))
+        try FileManager.default.removeItem(at: saved.folder)
+    }
+
+    /// The recording ends, and another begins, while the screen is starting: it's stopped, its movie goes
+    /// before the call is saved, and the new recording has nothing of it.
+    @Test func screenStartingAsTheRecordingEndsIsDropped() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        model.addScreen()
+        await screen.isStarting()
+        let stopping = Task { await model.stopRecording() }
+        while model.session != nil { await Task.yield() }
+        let next = try store.create(app: nil, at: .now)
+        try twoSeconds(into: next.partialAudioURL)
+        model.debugRecord(next)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(FileManager.default.fileExists(atPath: recording.partialAudioURL.path)) // not finished under the start's feet
+        screen.finishStart()
+        await stopping.value
+        #expect(screen.starts == 1 && screen.stops == 1)
+        let saved = try #require(model.store.current(recording.id))
+        defer { try? FileManager.default.removeItem(at: saved.folder) }
+        #expect(!saved.isUnsaved && !saved.hasVideo && FileManager.default.fileExists(atPath: saved.finalAudioURL.path))
+        #expect(!FileManager.default.fileExists(atPath: saved.videoURL.path))
+        #expect(model.session?.recording == next && model.session?.screen == nil && model.canAddScreen)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(next.id)).folder)
+    }
+
+    /// The screen can't be recorded: the call goes on without it, and it can be tried again.
+    @Test func failedScreenLeavesTheRecording() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        model.addScreen()
+        await screen.isStarting()
+        #expect(FileManager.default.fileExists(atPath: recording.videoURL.path))
+        screen.finishStart(throwing: CocoaError(.featureUnsupported))
+        while !model.canAddScreen { await Task.yield() }
+        #expect(model.session?.recording.id == recording.id && model.session?.recording.hasVideo == false)
+        #expect(!FileManager.default.fileExists(atPath: recording.videoURL.path))
+        #expect(FileManager.default.fileExists(atPath: recording.partialAudioURL.path))
+        if case .problem = model.island {} else { Issue.record("The failure isn't shown") }
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    private func recordingWithAScreenToAdd() throws -> (AppModel, SlowScreen, Recording) {
+        // Over the user's own setting, and never written: no panel asks for the call's name.
+        UserDefaults.standard.setVolatileDomain([CallNamePrompts.key: false], forName: UserDefaults.argumentDomain)
+        let model = AppModel.shared, screen = SlowScreen()
+        let recording = try store.create(app: nil, at: .now)
+        try twoSeconds(into: recording.partialAudioURL)
+        model.newScreenRecorder = { screen }
+        model.debugRecord(recording)
+        return (model, screen, recording)
     }
 
     /// Renamed and starred while the stopped recording was still being saved: the save keeps both.
@@ -1145,6 +1254,23 @@ private actor HeldReads {
         #expect(heard.start == .zero && abs(heard.duration.seconds - cut.duration) < 0.05)
         let again = await store.finalize(cut)
         #expect(again == cut)
+    }
+
+    /// The screen added after the last words, in the silence that would be cut: nothing is.
+    @Test func finalizeKeepsTheSilenceWithTheScreenInIt() async throws {
+        var recording = try store.create(app: nil, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        recording.hasVideo = true
+        recording.movieStart = 18
+        try quietEnds(into: recording.partialAudioURL)
+        try await writeScreen(into: recording.videoURL, seconds: 4)
+        store.save(recording)
+
+        let saved = await store.finalize(recording)
+        #expect(saved.hasVideo && saved.movieStart == 18)
+        for url in [saved.finalAudioURL, saved.videoURL] {
+            #expect(abs(try await AVURLAsset(url: url).load(.duration).seconds - 22) < 0.1)
+        }
     }
 
     @Test(arguments: [false, true]) func finalizeSkipsTheWholeCutWhenAudioCannotBeRead(corruptMix: Bool) async throws {
@@ -1663,20 +1789,20 @@ private actor HeldReads {
         #expect(!model.store.recordings.contains { $0.title == "Own call" || $0.title == "audio" })
     }
 
-    /// Two seconds of sound in the crash-safe stream and a second of movie without sound, as a recording leaves them.
-    private func screenRecording(movieStart: TimeInterval?) async throws -> Recording {
+    /// Sound in the crash-safe stream, and a movie without sound that lasts `seconds`, as a recording leaves them.
+    private func screenRecording(movieStart: TimeInterval?, seconds: Int = 1) async throws -> Recording {
         var recording = try store.create(app: nil, at: .now)
         recording.hasVideo = true
         recording.movieStart = movieStart
 
         let file = try AVAudioFile(forWriting: recording.partialAudioURL, settings: AudioRecorder.fileSettings(rate: 48_000), commonFormat: .pcmFormatFloat32, interleaved: false)
-        let sound = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!, frameCapacity: 96_000)!
-        sound.frameLength = 96_000
-        for i in 0..<96_000 { sound.floatChannelData![0][i] = 0.3 * sin(Float(i) * 2 * .pi / 109) }
-        try file.write(from: sound)
+        let sound = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!, frameCapacity: 48_000)!
+        sound.frameLength = 48_000
+        for i in 0..<48_000 { sound.floatChannelData![0][i] = 0.3 * sin(Float(i) * 2 * .pi / 109) }
+        for _ in 0..<(Int(movieStart ?? 0) + seconds + 1) { try file.write(from: sound) }
         file.close()
 
-        try await writeScreen(into: recording.videoURL, seconds: 1)
+        try await writeScreen(into: recording.videoURL, seconds: seconds)
         store.save(recording)
         return recording
     }

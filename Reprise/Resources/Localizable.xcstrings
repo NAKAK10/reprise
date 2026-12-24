@@ -1771,6 +1771,16 @@
         }
       }
     },
+    "Recording without the screen. Allow Screen Recording, then relaunch Reprise after this recording ends." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запись без экрана. Разрешите запись экрана и перезапустите Reprise, когда эта запись закончится."
+          }
+        }
+      }
+    },
     "Recording without the screen: %@" : {
       "localizations" : {
         "ru" : {

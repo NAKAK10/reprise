@@ -60,7 +60,9 @@ enum IslandState: Equatable {
     struct Session {
         var recording: Recording
         let audio: AudioRecorder
-        let screen: ScreenRecorder?
+        var screen: ScreenRecorder?
+        /// The screen recording asked for mid-call, while it starts.
+        var addingScreen: Task<Void, Never>?
     }
 
     private init() {
@@ -287,29 +289,10 @@ enum IslandState: Equatable {
             var screen: ScreenRecorder?
             var screenProblem: String?
             if recordScreen {
-                if ScreenRecorder.hasPermission {
-                    let recorder = ScreenRecorder()
-                    recorder.onStop = { [weak self] error in // macOS ended it mid-call: the movie would freeze unnoticed
-                        let message = error.localizedDescription
-                        Task { @MainActor in
-                            log.error("The screen recording stopped: \(message, privacy: .public)")
-                            DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
-                            self?.show(.problem(String(localized: "Recording without the screen: \(message)")), for: .seconds(8))
-                        }
-                    }
-                    do {
-                        try await recorder.start(url: recording.videoURL, showing: app)
-                        screen = recorder
-                        recording.hasVideo = true
-                    } catch {
-                        try? FileManager.default.removeItem(at: recording.videoURL) // what the failed start left
-                        screenProblem = String(localized: "Recording without the screen: \(error.localizedDescription)")
-                    }
-                } else {
-                    UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
-                    CGRequestScreenCaptureAccess()
-                    screenProblem = String(localized: "Recording without the screen. Allow Screen Recording, then relaunch Reprise.")
-                }
+                do {
+                    screen = try await startScreen(of: recording)
+                    recording.hasVideo = true
+                } catch { screenProblem = error.localizedDescription }
             }
             session = Session(recording: recording, audio: audio, screen: screen)
             log.notice("Recording started: \(recording.id, privacy: .public), screen: \(screen != nil)")
@@ -330,6 +313,78 @@ enum IslandState: Equatable {
         }
     }
 
+    /// Starts recording the screen into the call's folder. What it throws says why there's no picture.
+    private func startScreen(of recording: Recording, midCall: Bool = false) async throws -> ScreenRecorder {
+        let recorder = newScreenRecorder()
+        guard type(of: recorder).hasPermission else {
+            UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
+            CGRequestScreenCaptureAccess()
+            throw midCall ? Failure("Recording without the screen. Allow Screen Recording, then relaunch Reprise after this recording ends.")
+                : Failure("Recording without the screen. Allow Screen Recording, then relaunch Reprise.")
+        }
+        recorder.onStop = { [weak self] error in // macOS ended it mid-call: the movie would freeze unnoticed
+            let message = error.localizedDescription
+            Task { @MainActor in
+                log.error("The screen recording stopped: \(message, privacy: .public)")
+                DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
+                self?.show(.problem(String(localized: "Recording without the screen: \(message)")), for: .seconds(8))
+            }
+        }
+        do { try await recorder.start(url: recording.videoURL, showing: recording.app) } catch {
+            try? FileManager.default.removeItem(at: recording.videoURL) // what the failed start left
+            throw Failure("Recording without the screen: \(error.localizedDescription)")
+        }
+        return recorder
+    }
+
+    /// The tests' own don't record the screen.
+    @ObservationIgnored var newScreenRecorder: () -> ScreenRecorder = { ScreenRecorder() }
+
+    /// A recording goes on without the screen, which can still be added.
+    var canAddScreen: Bool { session.map { $0.screen == nil && $0.addingScreen == nil } ?? false }
+
+    /// Records the screen too, from now until the recording ends. Only this recording's: the setting
+    /// for the next ones stays as it is.
+    func addScreen() {
+        guard canAddScreen, let session else { return } // a double-click must not start two recorders
+        let recording = session.recording
+        self.session?.addingScreen = Task {
+            var screen: ScreenRecorder?
+            var problem = ""
+            do { screen = try await startScreen(of: recording, midCall: true) } catch { problem = error.localizedDescription }
+            // The recording ended meanwhile: its save waits for this, and gets no movie of an instant.
+            guard self.session?.recording.id == recording.id else {
+                if let screen {
+                    await screen.stop()
+                    try? FileManager.default.removeItem(at: recording.videoURL)
+                }
+                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id): the recording ended while it started. \(problem)")
+                return
+            }
+            self.session?.addingScreen = nil
+            let at = Int(position(in: session))
+            guard let screen else {
+                log.error("The screen recording wasn't added: \(problem, privacy: .public)")
+                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id) \(at)s in: \(problem)")
+                return show(.problem(problem), for: .seconds(8))
+            }
+            self.session?.screen = screen
+            self.session?.recording.hasVideo = true
+            store.save(self.session!.recording)
+            log.notice("Screen recording added \(at)s in")
+            DebugLog.shared.write("recording", "Screen recording added to \(recording.id) \(at)s in")
+            try? await Task.sleep(for: .seconds(1)) // as the watch's first look
+            saveMovieStart(of: recording.id)
+        }
+    }
+
+    /// Saved once known, so a movie cut short by a crash still gets its sound.
+    private func saveMovieStart(of id: Recording.ID) {
+        guard let session, session.recording.id == id, session.recording.movieStart == nil, let start = Self.movieStart(in: session) else { return }
+        self.session?.recording.movieStart = start
+        store.save(self.session!.recording)
+    }
+
     // ponytail: notices a lost microphone within 10 s; listen to the device list if that's too late.
     /// Keeps the sound coming: a recording that stopped getting it, usually because the microphone
     /// went away (it also carries the clock for the Mac's sound), goes on with the one there is now.
@@ -344,11 +399,7 @@ enum IslandState: Equatable {
             // The first look comes early: until the movie's start is saved, a crash leaves it without sound.
             try? await Task.sleep(for: .seconds(tick == 0 ? 1 : 5))
             guard let session, session.recording.id == id else { return }
-            // Saved once known, so a movie cut short by a crash still gets its sound.
-            if session.recording.movieStart == nil, let start = Self.movieStart(in: session) {
-                self.session?.recording.movieStart = start
-                store.save(self.session!.recording)
-            }
+            saveMovieStart(of: id)
             let now = audio.framesCaptured
             let stalled = tick > 0 && now == captured
             let diskFull = audio.isWaitingForDisk
@@ -507,6 +558,7 @@ enum IslandState: Equatable {
         // Off the main thread: when Reprise is the last one on a Bluetooth mic, stopping waits for
         // the headphones to leave their call mode, which can take seconds.
         await Task.detached { audio.stop() }.value
+        await session.addingScreen?.value // one still starting is stopped, and its movie deleted, before the files are finished
         if audio.hasHeardThem { UserDefaults.standard.set(true, forKey: "systemAudioHeard") } // Settings shows it as allowed
         var recording = session.recording
         recording.duration = ended.timeIntervalSince(recording.startedAt)
@@ -631,10 +683,15 @@ enum IslandState: Equatable {
         return (Double(AudioConvertHostTimeToNanos(movie)) - Double(AudioConvertHostTimeToNanos(audio))) / 1e9
     }
 
+    /// Seconds into the recording now.
+    private func position(in session: Session) -> TimeInterval {
+        session.audio.position ?? Date.now.timeIntervalSince(session.recording.startedAt)
+    }
+
     /// Marks this moment of the recording, to find it on the call's wave later.
     func mark() {
         guard let session else { return }
-        let at = session.audio.position ?? Date.now.timeIntervalSince(session.recording.startedAt)
+        let at = position(in: session)
         self.session?.recording.marks = (session.recording.marks ?? []) + [at]
         store.save(self.session!.recording) // kept even if Reprise quits mid-call
         log.notice("Marked \(Int(at))s")
@@ -670,6 +727,11 @@ enum IslandState: Equatable {
 
     #if DEBUG
     func debugShow(_ state: IslandState) { island = state }
+    /// A recording that captures nothing, for the tests.
+    func debugRecord(_ recording: Recording) {
+        session = Session(recording: recording, audio: AudioRecorder(url: recording.partialAudioURL))
+        show(.recording)
+    }
     #endif
 
     /// Each side's level for the pill's two dots, 0...1.

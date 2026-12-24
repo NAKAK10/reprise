@@ -259,7 +259,7 @@ private struct ScreenToggle: View {
     }
 }
 
-/// Compact while you're on the call (two dots + timer); hover to see the stop button.
+/// Compact while you're on the call (two dots + timer); hover to see the buttons.
 private struct RecordingContent: View {
     let model: AppModel
     @State private var expanded = false
@@ -285,6 +285,18 @@ private struct RecordingContent: View {
                     .lineLimit(1)
                     .frame(maxWidth: 200)
                     .transition(.opacity)
+            }
+            // First, away from Stop: it goes once the screen is recorded, and the others move over.
+            if stoppable, let session = model.session, session.screen == nil {
+                Button(action: model.addScreen) {
+                    Image(systemName: "rectangle.dashed.badge.record").font(.caption)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(!model.canAddScreen)
+                .help("Also record the screen")
+                .accessibilityLabel("Record the Screen")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             if stoppable {
                 Button(action: model.mark) {

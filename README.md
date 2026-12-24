@@ -53,6 +53,7 @@ MIT, no paid version, no account. A call recorder needs your trust, and trust is
 
 - Finds calls in Zoom, Google Meet, Microsoft Teams, FaceTime, the Phone app, Slack, Telegram, WhatsApp, [and more](Reprise/Capture/MeetingDetector.swift), in apps and in browsers, and asks **Record this call?** Each app can be set to **Ask**, **Always Record** or **Ignore**.
 - Records your microphone and the sound of the Mac into one file, and the screen if you want it. For a podcast or an interview, each side can also go into a file of its own, as M4A or uncompressed WAV.
+- Adds the screen in the middle of a call, from the pill or the menu bar. The movie still has the call's sound from its first second.
 - Marks a moment with one click on the pill or a hotkey, so you can find it later without taking notes.
 - Names a call after the calendar event it belongs to, with the people invited, if you want.
 - Stops when the call ends and lets you edit the saved title, or not save the call. The last 5 calls you didn't save stay on your Mac, outside the library folder, under **Recently Discarded**, to play and restore. Turn off the prompt in **Settings > General**.

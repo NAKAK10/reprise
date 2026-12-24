@@ -19,10 +19,10 @@ struct MenuBarView: View {
                 .padding(.bottom, 6)
 
             RecordRow(model: model)
-            // While recording, this recording's: whether it records the screen is set when it starts.
-            Toggle("Record the Screen", isOn: model.session.map { .constant($0.screen != nil) } ?? $model.recordScreen)
+            // While recording, this recording's: switched on, it stays on until the recording ends.
+            Toggle("Record the Screen", isOn: model.session.map { session in Binding { session.screen != nil } set: { _ in model.addScreen() } } ?? $model.recordScreen)
                 .toggleStyle(ChipToggleStyle(icon: "rectangle.inset.filled.badge.record"))
-                .disabled(model.session != nil)
+                .disabled(model.session != nil && !model.canAddScreen)
             if model.session != nil {
                 Button(action: model.mark) {
                     HStack(spacing: 10) {
