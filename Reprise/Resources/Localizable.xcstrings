@@ -93,6 +93,16 @@
         }
       }
     },
+    "Add" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить"
+          }
+        }
+      }
+    },
     "API key" : {
       "localizations" : {
         "ru" : {
@@ -709,6 +719,16 @@
         }
       }
     },
+    "Enter a domain or an address, like example.com/app." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите домен или адрес, например example.com/app."
+          }
+        }
+      }
+    },
     "Enter an absolute folder path." : {
       "localizations" : {
         "ru" : {
@@ -725,6 +745,19 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Все остальные участники звонка"
+          }
+        }
+      }
+    },
+    "example.com/app" : {
+      "shouldTranslate" : false
+    },
+    "Excluded Sites" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исключённые сайты"
           }
         }
       }
@@ -1838,6 +1871,26 @@
         }
       }
     },
+    "Remove" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить"
+          }
+        }
+      }
+    },
+    "Remove %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить %@"
+          }
+        }
+      }
+    },
     "Remove from Favorites" : {
       "localizations" : {
         "ru" : {
@@ -1890,6 +1943,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Доступна версия Reprise %@"
+          }
+        }
+      }
+    },
+    "Reprise doesn't offer or start recording on these sites. A domain includes its subdomains; with a path, only addresses that start with it. Reprise goes by the tab in front in each window. Doesn't work in Firefox and Zen." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На этих сайтах Reprise не предлагает и не начинает запись. Домен включает поддомены, а с путём — только адреса, которые с него начинаются. Reprise смотрит на активную вкладку каждого окна. Не работает в Firefox и Zen."
           }
         }
       }
@@ -2214,6 +2277,16 @@
         }
       }
     },
+    "Site" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сайт"
+          }
+        }
+      }
+    },
     "So both sides of the call end up in the recording." : {
       "localizations" : {
         "ru" : {
@@ -2470,6 +2543,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "В этом выпуске нет приложения для загрузки."
+          }
+        }
+      }
+    },
+    "This site is already in the list." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сайт уже есть в списке."
           }
         }
       }

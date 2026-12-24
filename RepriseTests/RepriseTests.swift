@@ -91,6 +91,140 @@ import Testing
     }
 }
 
+@MainActor struct ExcludedSiteTests {
+    @Test(arguments: [
+        ("example.com", "https://example.com/", true),
+        ("example.com", "http://App.Example.COM/any?x#y", true),
+        ("example.com", "https://example.com:8443/", true),
+        ("example.com", "https://notexample.com/", false),
+        ("example.com", "https://example.com.evil.com/", false),
+        ("example.com", "https://example.com@evil.com/", false),
+        ("example.com", "https://evil.com/?u=https://example.com/", false),
+        ("example.com", "missing value", false),
+        ("example.com/app", "https://example.com/app", true),
+        ("example.com/app", "https://sub.example.com/app/x", true),
+        ("example.com/app", "https://example.com/app?x", true),
+        ("example.com/app", "https://example.com/app#x", true),
+        ("example.com/app", "https://example.com/apple", false),
+        ("example.com/app", "https://example.com/App", false),
+        ("example.com/app", "https://example.com/", false),
+        ("example.com/会議", "https://example.com/%E4%BC%9A%E8%AD%B0/1", true),
+        ("日本語.jp", "https://xn--wgv71a119e.jp/", true),
+        ("localhost:3000", "http://localhost:3000/x", true),
+        ("localhost:3000", "http://localhost:3001/", false),
+        ("localhost", "http://localhost:3001/", true),
+        ("example.com:443", "https://example.com/", true),
+        ("example.com:443", "http://example.com/", false),
+        ("[::1]:3000", "http://[::1]:3000/", true),
+    ])
+    func matchesHostAndPath(site: String, page: String, matches: Bool) throws {
+        #expect(try #require(ExcludedSite(site)).matches(page) == matches)
+    }
+
+    @Test(arguments: [
+        ("  Example.COM \n", "example.com"),
+        ("https://example.com/", "example.com"),
+        ("HTTP://example.com/App/", "example.com/App"),
+        ("*.example.com", "example.com"),
+        ("https://*.example.com/*", "example.com"),
+        ("example.com/app/*", "example.com/app"),
+        ("example.com/app/?q=1#top", "example.com/app"),
+        ("example.com?q=/a", "example.com"),
+        ("localhost:3000/", "localhost:3000"),
+    ])
+    func normalizesInput(input: String, text: String) throws {
+        let site = try #require(ExcludedSite(input))
+        #expect(site.text == text)
+        #expect(ExcludedSite(site.text) == site) // as saved and read back
+    }
+
+    @Test(arguments: ["", "  ", "*", "/app", "https://", "exa mple.com", "example..com", ".example.com", "a*b.com",
+                      "example.com:", "example.com:port", "example.com:99999", "me@example.com", "ftp://example.com", "a%20b.com"])
+    func rejectsWhatIsNoHost(input: String) {
+        #expect(ExcludedSite(input) == nil)
+    }
+
+    @Test func knowsTheSameSite() {
+        #expect(ExcludedSite("https://Example.com/app/") == ExcludedSite("example.com/app"))
+        #expect(ExcludedSite("example.com/App") != ExcludedSite("example.com/app"))
+        #expect(ExcludedSite("example.com:3000") != ExcludedSite("example.com"))
+    }
+
+    @Test func decidesByTheFrontTabs() throws {
+        let example = try #require(ExcludedSite("example.com")), discord = try #require(ExcludedSite("discord.com"))
+        let meetTab = ("https://meet.google.com/abc-defg-hij", "Weekly sync"), exampleTab = ("https://example.com/", "Example")
+        let discordTab = ("https://discord.com/channels/1", "Discord"), mailTab = ("https://mail.google.com/", "Inbox")
+        let meet = MeetingApp.CallPage.call(name: "Google Meet", title: "Weekly sync")
+        #expect(MeetingApp.callPage(in: [exampleTab, meetTab], excluding: [example]) == meet)
+        #expect(MeetingApp.callPage(in: [mailTab, exampleTab], excluding: [example]) == .excluded(example))
+        #expect(MeetingApp.callPage(in: [mailTab], excluding: [example]) == .other)
+        #expect(MeetingApp.callPage(in: [], excluding: [example]) == .unknown)
+        // A call site can be excluded too, and doesn't hide another one.
+        #expect(MeetingApp.callPage(in: [discordTab], excluding: [discord]) == .excluded(discord))
+        #expect(MeetingApp.callPage(in: [discordTab, meetTab], excluding: [discord]) == meet)
+        // Without excluded sites, as ever.
+        #expect(MeetingApp.callPage(in: [exampleTab, meetTab], excluding: []) == meet)
+        #expect(MeetingApp.callPage(in: [exampleTab], excluding: []) == .other)
+    }
+}
+
+@MainActor struct PassedOverCallsTests {
+    let chrome = MeetingApp.known.first { $0.id == "com.google.Chrome" }!
+    let meet = MeetingApp.CallPage.call(name: "Google Meet", title: "Weekly sync")
+
+    @Test func startsOnceACallSiteIsInFront() async throws {
+        let example = try #require(ExcludedSite("example.com"))
+        let calls = PassedOverCalls(checkingEvery: .milliseconds(5))
+        var pages: [MeetingApp.CallPage] = [.excluded(example), .unknown, .other, .other, meet, meet]
+        var started = 0
+        await confirmation { left in
+            await withCheckedContinuation { done in
+                calls.watch(chrome, look: { [chrome] in (chrome, pages.removeFirst()) }) { _ in
+                    calls.stopAll() // as the recording's start does
+                    #expect(!Task.isCancelled)
+                    started += 1
+                    left()
+                    done.resume()
+                }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(started == 1 && pages.count == 1) // no more looks
+    }
+
+    /// Mail or a search in front, with the excluded page behind it still using the microphone.
+    @Test func keepsLookingWhileAnotherPageIsInFront() async {
+        let calls = PassedOverCalls(checkingEvery: .milliseconds(5))
+        var looks = 0, started = 0
+        await withCheckedContinuation { done in
+            calls.watch(chrome, look: { [chrome] in
+                looks += 1
+                if looks == 10 { done.resume() }
+                return (chrome, .other)
+            }) { _ in
+                started += 1
+                if looks < 10 { done.resume() } // no more looks would come: fail, not hang
+            }
+        }
+        calls.stopAll()
+        #expect(looks >= 10 && started == 0)
+    }
+
+    @Test func stopsForGoodAndChecksEachBrowserOnce() async throws {
+        let calls = PassedOverCalls(checkingEvery: .milliseconds(20))
+        var started: [String] = []
+        let look = { [chrome, meet] in (app: chrome, page: meet) }
+        calls.watch(chrome, look: look) { _ in started.append("stopped") }
+        calls.stop(chrome)
+        calls.watch(chrome, look: look) { _ in started.append("all stopped") }
+        calls.stopAll()
+        calls.watch(chrome, look: look) { _ in started.append("replaced") }
+        calls.watch(chrome, look: look) { _ in started.append("last") }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(started == ["last"])
+    }
+}
+
 struct MixDownTests {
     /// Mixes interleaved Float32 streams through `AudioRecorder.mixDown`, each side into its own buffer too with `sides`.
     private func mix(_ streams: [(channels: Int, samples: [Float])], micChannels: Int, sides: Bool = false, gains: (you: Float, them: Float) = (1, 1)) -> (samples: [Float], you: Float, them: Float, sides: [[Float]]) {

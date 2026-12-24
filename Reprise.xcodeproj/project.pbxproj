@@ -20,6 +20,7 @@
 		3C92ED9F2027E97EE51E2761 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28571E0825C5C03BFAA9CA6F /* Updater.swift */; };
 		3E82EEAEE21370F021C34E53 /* DriveOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F1C6956EB320A5F7D1E0C5 /* DriveOAuth.swift */; };
 		3FF9052E9909A478527C5BC4 /* RecordingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA49747C7F467D90DE80AC2A /* RecordingStore.swift */; };
+		41C6D786987996535128752B /* ExcludedSites.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1ABE7E7F554A86F2405D701 /* ExcludedSites.swift */; };
 		42E4BDA9691FCB6468BC2149 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 930066FC9B07075718F9F50C /* AppModel.swift */; };
 		4744351757BD00328B62DE85 /* RecordingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82B82F32217F8270628030C /* RecordingControl.swift */; };
 		494A4567C0927B18CAD22283 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 99DE1BB9800605B201A7E21C /* Localizable.xcstrings */; };
@@ -142,6 +143,7 @@
 		CA49747C7F467D90DE80AC2A /* RecordingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStore.swift; sourceTree = "<group>"; };
 		CCB88BA6CED02E9A036994DC /* CoreAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAudio.swift; sourceTree = "<group>"; };
 		CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogTests.swift; sourceTree = "<group>"; };
+		D1ABE7E7F554A86F2405D701 /* ExcludedSites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcludedSites.swift; sourceTree = "<group>"; };
 		E579EB008204A0C34306DC93 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
 		E82B82F32217F8270628030C /* RecordingControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingControl.swift; sourceTree = "<group>"; };
 		E82CE4AFB2ECB01BB6C1618C /* Reprise.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Reprise.entitlements; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 				B5EA41968814ACF5C3D8CFAC /* AudioRecorder.swift */,
 				CCB88BA6CED02E9A036994DC /* CoreAudio.swift */,
 				8EDCD272D005FFDEB78D9C23 /* EchoCanceller.swift */,
+				D1ABE7E7F554A86F2405D701 /* ExcludedSites.swift */,
 				B9043239B474E12ECE71F5FD /* MeetingDetector.swift */,
 				4DBD3826D223B00CA49B5672 /* ScreenRecorder.swift */,
 			);
@@ -520,6 +523,7 @@
 				B85088F61A5BF78EA1593E1D /* DriveSettingsView.swift in Sources */,
 				F0994136B0979CC2555251DF /* DriveUploads.swift in Sources */,
 				B961B9A11BA5F240D4C5D7C8 /* EchoCanceller.swift in Sources */,
+				41C6D786987996535128752B /* ExcludedSites.swift in Sources */,
 				143221A29DFBC07423A16777 /* Intents.swift in Sources */,
 				CA06D8BAA63E699164167FDC /* Island.swift in Sources */,
 				1CE545A320AE352B0E9F0BF4 /* LibraryPath.swift in Sources */,

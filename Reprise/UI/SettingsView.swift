@@ -391,6 +391,7 @@ private struct AppsSettings: View {
                     Text("For Google Meet and other calls on the web.")
                         .foregroundStyle(.secondary)
                 }
+                ExcludedSitesSection()
             }
             let others = MeetingApp.seen
             if !others.isEmpty {
@@ -405,6 +406,67 @@ private struct AppsSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct ExcludedSitesSection: View {
+    @State private var sites = ExcludedSite.saved
+    @State private var input = ""
+    @State private var error: LocalizedStringKey?
+
+    var body: some View {
+        Section {
+            ForEach(sites) { site in
+                HStack {
+                    Text(verbatim: site.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Remove \(site.text)", systemImage: "minus.circle") { save(sites.filter { $0 != site }) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Remove")
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    TextField("Site", text: $input, prompt: Text("example.com/app"))
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(add)
+                        .onChange(of: input) { error = nil }
+                    Button("Add", action: add)
+                }
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+        } header: {
+            Text("Excluded Sites")
+        } footer: {
+            Text("Reprise doesn't offer or start recording on these sites. A domain includes its subdomains; with a path, only addresses that start with it. Reprise goes by the tab in front in each window. Doesn't work in Firefox and Zen.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func add() {
+        guard !input.isEmpty else { return }
+        guard let site = ExcludedSite(input) else {
+            error = "Enter a domain or an address, like example.com/app."
+            return
+        }
+        guard !sites.contains(site) else {
+            error = "This site is already in the list."
+            return
+        }
+        save(sites + [site])
+        input = ""
+    }
+
+    private func save(_ new: [ExcludedSite]) {
+        sites = new
+        ExcludedSite.saved = new
     }
 }
 

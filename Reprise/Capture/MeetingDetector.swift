@@ -152,6 +152,23 @@ extension MeetingApp {
         return nil
     }
 
+    /// What the browser's front tabs say about its call.
+    enum CallPage: Equatable {
+        case call(name: String, title: String)
+        case excluded(ExcludedSite)
+        case other
+        /// Not a browser, or its tabs can't be read.
+        case unknown
+    }
+
+    /// Which tab has the microphone isn't known, so a call site in front in any window wins over an
+    /// excluded site: a call isn't lost to a page left open next to it.
+    static func callPage(in tabs: [(url: String, title: String)], excluding sites: [ExcludedSite]) -> CallPage {
+        guard !tabs.isEmpty else { return .unknown }
+        if let site = callSite(in: tabs.filter { tab in !sites.contains { $0.matches(tab.url) } }) { return .call(name: site.name, title: site.title) }
+        return sites.first { site in tabs.contains { site.matches($0.url) } }.map(CallPage.excluded) ?? .other
+    }
+
     private static let browserTitleLabels = Set((browsers.map(\.name) + ["Mozilla Firefox", "Brave Browser", "Zen Browser"]).map { $0.lowercased() })
     private static let genericCallTitles: Set<String> = ["meeting", "call", "phone", "会議", "ミーティング", "通話", "電話"]
 
@@ -212,10 +229,12 @@ extension MeetingApp {
     private static let tabless: Set = ["org.mozilla.firefox", "app.zen-browser.zen"]
 
     /// A browser call takes its site's name; a native call gets its best visible window title.
-    func namedAfterCallSite() async -> MeetingApp {
+    func namedAfterCallSite() async -> (app: MeetingApp, page: CallPage) {
         if isBrowser {
-            guard !Self.tabless.contains(id), let site = Self.callSite(in: await Self.frontTabs(of: id)) else { return self }
-            return MeetingApp(id: id, name: site.name, page: site.title)
+            guard !Self.tabless.contains(id) else { return (self, .unknown) }
+            let page = Self.callPage(in: await Self.frontTabs(of: id), excluding: ExcludedSite.saved)
+            guard case .call(let name, let title) = page else { return (self, page) }
+            return (MeetingApp(id: id, name: name, page: title), page)
         }
         var app = self
         app.page = bestWindowTitle(in: windowTitles())
@@ -224,7 +243,7 @@ extension MeetingApp {
         } else {
             DebugLog.shared.write("call", "No specific window title for \(id)")
         }
-        return app
+        return (app, .unknown)
     }
 
     /// Whether Reprise may ask `browser` over Apple Events. Not asked yet: macOS asks the user now, in

@@ -25,6 +25,7 @@ enum IslandState: Equatable {
     let store = RecordingStore()
     let detector = MeetingDetector()
     private let names = CallNamePrompts()
+    private let passedOver = PassedOverCalls()
     private var quitting = false
     @ObservationIgnored private var afterTranscribing: [Recording.ID: [(Recording) -> Void]] = [:]
     private(set) var island = IslandState.hidden {
@@ -63,18 +64,22 @@ enum IslandState: Equatable {
     }
 
     private init() {
-        detector.onStart = { [unowned self] app in callStarted(app) }
+        detector.onStart = { [unowned self] app in Task { await callStarted(app) } }
         detector.onEnd = { [unowned self] app in callEnded(app) }
         guard !isTesting else { return } // no calls and no repairs: the tests drive the pieces themselves
         detector.start()
         // Otherwise the recording goes on through sleep: the room all night long.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [unowned self] _ in
+            MainActor.assumeIsolated { passedOver.stopAll() }
             Task { @MainActor in await stopRecording() }
         }
         // So a call still on after the wake is recorded anew. Not at sleep: a check before the Mac
         // is asleep would find the call again and record it.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [unowned self] _ in
-            MainActor.assumeIsolated { detector.forgetCalls() }
+            MainActor.assumeIsolated {
+                passedOver.stopAll()
+                detector.forgetCalls()
+            }
         }
         // The library's disk may be the one connected.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [unowned self] note in
@@ -182,32 +187,50 @@ enum IslandState: Equatable {
 
     // MARK: Calls
 
-    private func callStarted(_ app: MeetingApp) {
+    /// False if the call was passed over, its browser being on an excluded site.
+    @discardableResult private func callStarted(_ app: MeetingApp) async -> Bool {
         log.notice("Call started in \(app.id, privacy: .public), rule: \(app.rule.rawValue, privacy: .public)")
         DebugLog.shared.write("call", "Call started in \(app.id), rule: \(app.rule.rawValue)")
-        guard session == nil, app.rule != .never else { return }
-        Task {
-            let app = await app.namedAfterCallSite() // a web call under its site: "Google Meet call"
-            // The call ended, or a recording started, while the browser was asked.
-            guard session == nil, detector.active.contains(app) else { return }
-            switch app.rule {
-            case .always: await startRecording(app: app)
-            case .ask:
-                show(.prompt(app), for: .seconds(Self.promptSeconds))
-                if UserDefaults.standard.bool(forKey: "recordFromStart") { startPreroll(app) }
-            case .never: break
+        guard session == nil, app.rule != .never else { return true }
+        let (named, page) = await app.namedAfterCallSite() // a web call under its site: "Google Meet call"
+        guard case .excluded(let site) = page else {
+            await offer(named)
+            return true
+        }
+        log.notice("Call in \(app.id, privacy: .public) passed over: excluded site")
+        DebugLog.shared.write("call", "Call in \(app.id) passed over: excluded site \(site.text)")
+        // Not once it ended, or a recording started, while the browser was asked.
+        if session == nil, !starting, detector.active.contains(app) {
+            passedOver.watch(app, look: app.namedAfterCallSite) { [unowned self] named in
+                DebugLog.shared.write("call", "\(app.id) left the excluded site for a call site")
+                await offer(named)
             }
+        }
+        return false
+    }
+
+    private func offer(_ app: MeetingApp) async {
+        // The call ended, or a recording started, while the browser was asked.
+        guard session == nil, detector.active.contains(app) else { return }
+        switch app.rule {
+        case .always: await startRecording(app: app)
+        case .ask:
+            show(.prompt(app), for: .seconds(Self.promptSeconds))
+            if UserDefaults.standard.bool(forKey: "recordFromStart") { startPreroll(app) }
+        case .never: break
         }
     }
 
     private func callEnded(_ app: MeetingApp) {
         log.notice("Call ended in \(app.id, privacy: .public)")
         DebugLog.shared.write("call", "Call ended in \(app.id), rule: \(app.rule.rawValue)")
+        passedOver.stop(app)
         if session?.recording.app == app {
             Task { // after this tick, so a call that ended in it too isn't offered
                 stop()
                 // A call joined while this one was recorded got no prompt then: it gets one now.
-                if let next = detector.active.first { callStarted(next) }
+                // Another one, if that's on an excluded site.
+                for next in detector.active { if await callStarted(next) { break } }
             }
         } else if island == .prompt(app) {
             if !promptAccepted {
@@ -235,6 +258,7 @@ enum IslandState: Equatable {
         await prerolling?.value // Record was pressed while the early capture was still starting
         guard session == nil, !starting else { return } // a double-click must not start two recorders
         starting = true
+        passedOver.stopAll()
         defer { (starting, startingID) = (false, nil) }
         do {
             var recording: Recording
