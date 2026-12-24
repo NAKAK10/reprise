@@ -9,14 +9,15 @@ enum CallNameDecision: Equatable {
 @Observable final class CallNamePrompts {
     static let key = "askNameAfterCall"
 
-    private var pending: [(title: String, recordingID: Recording.ID, answer: CheckedContinuation<CallNameDecision, Never>)] = []
+    private var pending: [(title: String, recordingID: Recording.ID, app: MeetingApp?, answer: CheckedContinuation<CallNameDecision, Never>)] = []
     private var panel: CallNamePanel?
 
     var isPending: Bool { panel != nil || !pending.isEmpty }
 
-    func ask(title: String, recordingID: Recording.ID) async -> CallNameDecision {
+    /// `app`: the call's, to ask on the screen it's on.
+    func ask(title: String, recordingID: Recording.ID, app: MeetingApp? = nil) async -> CallNameDecision {
         await withCheckedContinuation { answer in
-            pending.append((title, recordingID, answer))
+            pending.append((title, recordingID, app, answer))
             log.notice("Call naming prompt queued for default title \(title, privacy: .public)")
             DebugLog.shared.write("naming", "Call naming prompt queued for \(recordingID)")
             showNext()
@@ -37,7 +38,7 @@ enum CallNameDecision: Equatable {
     private func showNext() {
         guard panel == nil, !pending.isEmpty else { return }
         let prompt = pending.removeFirst()
-        let next = CallNamePanel(title: prompt.title) { [weak self] decision in
+        let next = CallNamePanel(title: prompt.title, app: prompt.app) { [weak self] decision in
             switch decision {
             case .discard:
                 log.notice("Call naming prompt resolved for \(prompt.recordingID, privacy: .public): discarded")
@@ -60,11 +61,15 @@ enum CallNameDecision: Equatable {
     }
 }
 
+/// In the corner of the screen with the call. Drag it anywhere but by its field and buttons; the
+/// spot is remembered.
 private final class CallNamePanel: NSPanel, NSWindowDelegate {
+    private let place: PanelPlace
     private var answer: ((CallNameDecision) -> Void)?
 
-    init(title: String, answer: @escaping (CallNameDecision) -> Void) {
+    init(title: String, app: MeetingApp?, answer: @escaping (CallNameDecision) -> Void) {
         self.answer = answer
+        place = PanelPlace(key: "callNameOrigin", spot: .corner) { app }
         super.init(contentRect: .zero, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
         isFloatingPanel = true
@@ -75,22 +80,26 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
         self.title = String(localized: "Save this call?")
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
-        contentView = NSHostingView(rootView: CallNameView(title: title) { [weak self] decision in
+        contentView = NSHostingView(rootView: CallNameView(title: title) { [weak self] in
+            self?.place.reset(self)
+        } submit: { [weak self] decision in
             self?.finish(with: decision)
         })
         delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     override var canBecomeKey: Bool { true }
 
     func present() {
         if let contentView { setContentSize(contentView.fittingSize) }
-        if let screen = NSScreen.screens.first {
-            let bounds = screen.visibleFrame
-            setFrameOrigin(NSPoint(x: bounds.maxX - frame.width - 12, y: bounds.maxY - frame.height - 12))
-        }
+        place.put(self)
         makeKeyAndOrderFront(nil)
     }
+
+    @objc private func screensChanged() { place.put(self) }
+
+    func windowDidMove(_ notification: Notification) { place.moved(self) }
 
     func windowDidBecomeKey(_ notification: Notification) {
         (initialFirstResponder as? NSTextField)?.selectText(nil)
@@ -114,23 +123,27 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
 
 private struct CallNameView: View {
     @State private var title: String
+    let resetPosition: () -> Void
     let submit: (CallNameDecision) -> Void
 
-    init(title: String, submit: @escaping (CallNameDecision) -> Void) {
+    init(title: String, resetPosition: @escaping () -> Void, submit: @escaping (CallNameDecision) -> Void) {
         _title = State(initialValue: title)
+        self.resetPosition = resetPosition
         self.submit = submit
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Save this call?").font(.headline)
+            Text("Save this call?").font(.headline).allowsHitTesting(false)
             CallNameField(title: $title, submit: save)
             Text("Enter to save · Esc to save with the default title")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .allowsHitTesting(false)
             Text("Reprise keeps the last 5 calls you don't save, outside the library folder.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .allowsHitTesting(false)
             HStack {
                 Spacer()
                 Button("Don't Save") { submit(.discard) }
@@ -141,6 +154,14 @@ private struct CallNameView: View {
         }
         .padding(16)
         .frame(width: 320)
+        // Behind the content, not around it: a drag in the field selects text. The texts let clicks through to it.
+        .background {
+            Color.clear
+                .contentShape(.rect)
+                .gesture(WindowDragGesture())
+                .allowsWindowActivationEvents(true)
+                .contextMenu { Button("Move Back to the Corner", systemImage: "arrow.up.right", action: resetPosition) }
+        }
     }
 
     private func save(_ title: String) {

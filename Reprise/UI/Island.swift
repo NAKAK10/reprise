@@ -1,28 +1,27 @@
 import SwiftUI
 
 /// A borderless, click-through-when-empty panel under the menu bar — home of the
-/// Dynamic Island–style capsule. Drag the capsule anywhere; the spot is remembered.
+/// Dynamic Island–style capsule, on the screen with the call. Drag the capsule anywhere; the spot
+/// is remembered.
 ///
 /// Made each time the island shows, and closed once it's hidden: a window that has been on
 /// screen, even ordered out, kept 0.6 MB, and the window server's notifications woke Reprise up
 /// between calls. The capsule's view outlives the panels, so it animates in and out as before.
 final class IslandPanel: NSPanel, NSWindowDelegate {
-    private static let originKey = "islandOrigin"
-
     static let size = CGSize(width: 520, height: 120)
 
     private static let content = NSHostingView(rootView: IslandView(model: .shared))
     private static var shown: IslandPanel?
+    private static let place = PanelPlace(key: "islandOrigin", spot: .top) { AppModel.shared.callToShow }
+    /// The recording the screen was last picked for.
+    private static var placedFor: Recording.ID?
 
     static func start() {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { shown?.reposition() }
+            MainActor.assumeIsolated { if let shown { place.put(shown) } }
         }
         NotificationCenter.default.addObserver(forName: .resetIslandPosition, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                UserDefaults.standard.removeObject(forKey: originKey)
-                shown?.reposition()
-            }
+            MainActor.assumeIsolated { place.reset(shown) }
         }
         followIsland()
     }
@@ -38,12 +37,26 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
                 shown = nil
             }
         } else {
+            let recording = AppModel.shared.session?.recording.id
+            if picksScreen(for: AppModel.shared.island, recording: recording, last: placedFor, isShown: shown != nil) {
+                place.pickScreen()
+                if let shown { place.put(shown) }
+            }
+            if let recording { placedFor = recording }
             if shown == nil { shown = IslandPanel() }
             shown?.orderFrontRegardless()
         }
-        withObservationTracking { _ = AppModel.shared.island } onChange: {
+        // The recording too: one that starts while the last one is still being saved leaves the island as it is.
+        withObservationTracking { _ = (AppModel.shared.island, AppModel.shared.session?.recording.id) } onChange: {
             Task { @MainActor in followIsland() }
         }
+    }
+
+    /// As a prompt comes up or a recording starts, or for a message with no recording going on. In
+    /// between the island stays on its screen, also when it's hidden and shows again.
+    static func picksScreen(for state: IslandState, recording: Recording.ID?, last: Recording.ID?, isShown: Bool) -> Bool {
+        if case .prompt = state { return true }
+        return recording.map { $0 != last } ?? !isShown
     }
 
     private init() {
@@ -63,37 +76,16 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
         contentView = Self.content
         isMovableByWindowBackground = true
         delegate = self
-        reposition()
+        Self.place.put(self)
     }
 
     override var canBecomeKey: Bool { false }
 
-    func windowDidMove(_ notification: Notification) {
-        if frame.origin != placed { UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: Self.originKey) } // only a drag picks a spot
-    }
-
-    /// Where Reprise itself last put the panel. `setFrameOrigin` posts `didMove` too, and
-    /// remembering those spots would pin the island off-center after a display change.
-    private var placed = CGPoint.zero
-
-    private func reposition() {
-        guard let origin = Self.origin() else { return }
-        placed = origin
-        setFrameOrigin(origin)
-    }
-
-    /// The remembered spot if it's still on a screen, otherwise centered under the menu bar.
-    private static func origin() -> CGPoint? {
-        if let saved = UserDefaults.standard.string(forKey: originKey).map(NSPointFromString),
-           NSScreen.screens.contains(where: { $0.visibleFrame.intersects(CGRect(origin: saved, size: size)) }) {
-            return saved
-        }
-        return NSScreen.screens.first.map { CGPoint(x: ($0.frame.midX - size.width / 2).rounded(), y: ($0.visibleFrame.maxY - size.height).rounded()) }
-    }
+    func windowDidMove(_ notification: Notification) { Self.place.moved(self) }
 
     #if DEBUG
     /// Where the island shows, for the snapshot studio to film it from before it does.
-    static var frame: CGRect? { origin().map { CGRect(origin: $0, size: size) } }
+    static var frame: CGRect? { place.origin(for: size).map { CGRect(origin: $0, size: size) } }
     #endif
 }
 

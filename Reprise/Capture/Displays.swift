@@ -91,20 +91,27 @@ nonisolated extension Display {
         }
     }
 
-    private static func connected() -> [Display] {
+    static func connected() -> [Display] {
         NSScreen.screens.compactMap { screen in
-            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map { Display(id: $0, name: screen.localizedName) }
+            screen.displayID.map { Display(id: $0, name: screen.localizedName) }
         }
     }
 
-    /// Looked up as a list of the displays shows, to mark the call's. Windows have no titles without
-    /// the Screen Recording permission: it's the app's largest window then.
+    /// Looked up as a list of the displays shows, to mark the call's.
     func findCall(in app: MeetingApp?) {
         guard all.count > 1 else { return }
-        call = app.flatMap { app in
-            let windows = app.windows().map { (title: $0[kCGWindowName as String] as? String,
-                                               frame: ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null) }
-            return Display.showingCall(in: windows, tabTitle: app.isBrowser ? app.page : nil, among: all)
-        }
+        call = app.flatMap { Self.showingCall(in: $0, among: all) }
     }
+
+    /// The display that shows the app's call. Windows have no titles without the Screen Recording
+    /// permission: it's the app's largest window then.
+    static func showingCall(in app: MeetingApp, among displays: [Display]) -> Display.ID? {
+        let windows = app.windows().map { (title: $0[kCGWindowName as String] as? String,
+                                           frame: ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null) }
+        return Display.showingCall(in: windows, tabTitle: app.isBrowser ? app.page : nil, among: displays)
+    }
+}
+
+extension NSScreen {
+    var displayID: Display.ID? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
 }

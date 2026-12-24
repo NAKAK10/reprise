@@ -45,6 +45,7 @@
 		B7A3F499E7D91D0D8197CB2E /* Displays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC475722FB115A31B71A283 /* Displays.swift */; };
 		B85088F61A5BF78EA1593E1D /* DriveSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F56CA9F1DCC7F900FE81D74 /* DriveSettingsView.swift */; };
 		B961B9A11BA5F240D4C5D7C8 /* EchoCanceller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDCD272D005FFDEB78D9C23 /* EchoCanceller.swift */; };
+		C53580DAFA6AC90B8623EE05 /* PanelPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C344F41764B5CAE9F34160F /* PanelPlace.swift */; };
 		CA06D8BAA63E699164167FDC /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81C1FDC30EE7E8205BF02A6B /* Island.swift */; };
 		E4F027582A1BEDE13E91022F /* RepriseShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 82D0B4E5842E4672CFC45CE8 /* RepriseShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */; };
@@ -112,6 +113,7 @@
 		3DC475722FB115A31B71A283 /* Displays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Displays.swift; sourceTree = "<group>"; };
 		438CB871386C50B0A6B135BA /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		4BCF83D6C91064E39F0A7EA7 /* CallNamePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallNamePanel.swift; sourceTree = "<group>"; };
+		4C344F41764B5CAE9F34160F /* PanelPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPlace.swift; sourceTree = "<group>"; };
 		4DBD3826D223B00CA49B5672 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		530209C8AB6693871B1104C6 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		67B64DEA37D02998C538DD3A /* Reprise.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reprise.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -232,6 +234,7 @@
 				81C1FDC30EE7E8205BF02A6B /* Island.swift */,
 				7B7DEFA51BD022745B069C07 /* LibraryView.swift */,
 				91D5314F710C5FABF64E3E34 /* MenuBarView.swift */,
+				4C344F41764B5CAE9F34160F /* PanelPlace.swift */,
 				FEFDF5A5F2FE8DAE08F2485C /* PermissionGuide.swift */,
 				892A0B78D5E7B007506D76FF /* SettingsView.swift */,
 				530209C8AB6693871B1104C6 /* WelcomeView.swift */,
@@ -534,6 +537,7 @@
 				796A40F671A89D120CEDA539 /* LibraryView.swift in Sources */,
 				591DB9213208ADFD9A881DC1 /* MeetingDetector.swift in Sources */,
 				7FAAF0B280BA1AADCD3A49A6 /* MenuBarView.swift in Sources */,
+				C53580DAFA6AC90B8623EE05 /* PanelPlace.swift in Sources */,
 				6D28C0B2C85A94A0BF07F57B /* PermissionGuide.swift in Sources */,
 				4744351757BD00328B62DE85 /* RecordingControl.swift in Sources */,
 				3FF9052E9909A478527C5BC4 /* RecordingStore.swift in Sources */,

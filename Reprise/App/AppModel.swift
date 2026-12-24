@@ -669,7 +669,7 @@ struct ScreenOption: Identifiable {
         recording.movieStart = recording.movieStart ?? Self.movieStart(in: session)
         recording = await store.finalize(recording)
         let decision = shouldAskForName
-            ? await names.ask(title: recording.title, recordingID: recording.id)
+            ? await names.ask(title: recording.title, recordingID: recording.id, app: session.recording.app)
             : .save(nil)
         let oldID = recording.id
         switch decision {

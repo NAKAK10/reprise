@@ -1271,6 +1271,16 @@
         }
       }
     },
+    "Move Back to the Corner" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть в угол"
+          }
+        }
+      }
+    },
     "Move Back to the Top" : {
       "localizations" : {
         "ru" : {

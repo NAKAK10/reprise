@@ -657,6 +657,64 @@ nonisolated struct DisplayTests {
     }
 }
 
+struct PanelSpotTests {
+    private static let size = CGSize(width: 500, height: 100)
+    /// The main screen, and another on its left, a bit lower.
+    private static let main = screen(1, x: 0, y: 0), left = screen(2, x: -1920, y: -200)
+
+    private static func screen(_ id: Display.ID, x: CGFloat, y: CGFloat) -> PanelSpot.Screen {
+        PanelSpot.Screen(id: id, frame: CGRect(x: x, y: y, width: 1920, height: 1080), visibleFrame: CGRect(x: x, y: y + 50, width: 1920, height: 1000))
+    }
+
+    @Test func theCallsScreenThenThePointers() {
+        let both = [Self.main, Self.left]
+        #expect(PanelSpot.screen(call: 2, mouse: CGPoint(x: 10, y: 10), among: both)?.id == 2)
+        #expect(PanelSpot.screen(call: nil, mouse: CGPoint(x: -10, y: -100), among: both)?.id == 2)
+        #expect(PanelSpot.screen(call: 9, mouse: CGPoint(x: 10, y: 10), among: both)?.id == 1)
+        #expect(PanelSpot.screen(call: nil, mouse: CGPoint(x: -10, y: 880), among: both)?.id == 2) // at its very top
+        #expect(PanelSpot.screen(call: nil, mouse: CGPoint(x: 9999, y: 0), among: both)?.id == 1)
+        #expect(PanelSpot.screen(call: 2, mouse: .zero, among: []) == nil)
+    }
+
+    @Test func theUsersSpotWinsWhileItsScreenIsConnected() {
+        let saved = CGPoint(x: -1500, y: -100)
+        for spot in [PanelSpot.top, .corner] {
+            #expect(spot.origin(saved: saved, size: Self.size, on: Self.main, among: [Self.main, Self.left]) == saved)
+            #expect(spot.origin(saved: saved, size: Self.size, on: Self.main, among: [Self.main])
+                == spot.origin(saved: nil, size: Self.size, on: Self.main, among: [Self.main]))
+        }
+    }
+
+    @Test func aSpotWithOnlyTheEdgeOnAScreenIsGone() {
+        let saved = CGPoint(x: -400, y: 300) // the pill itself was on the left one
+        for spot in [PanelSpot.top, .corner] {
+            #expect(spot.origin(saved: saved, size: Self.size, on: Self.main, among: [Self.main, Self.left]) == saved)
+            #expect(spot.origin(saved: saved, size: Self.size, on: Self.main, among: [Self.main]) != saved)
+        }
+        let bottom = CGPoint(x: 700, y: -20) // a pill at the bottom of the screen, its clear panel past it
+        #expect(PanelSpot.top.origin(saved: bottom, size: Self.size, on: Self.main, among: [Self.main]) == bottom)
+    }
+
+    @Test func otherwiseAtTheTopOfTheScreen() {
+        let both = [Self.main, Self.left]
+        #expect(PanelSpot.top.origin(saved: nil, size: Self.size, on: Self.main, among: both) == CGPoint(x: 710, y: 950))
+        #expect(PanelSpot.top.origin(saved: nil, size: Self.size, on: Self.left, among: both) == CGPoint(x: -1210, y: 750))
+        #expect(PanelSpot.corner.origin(saved: nil, size: Self.size, on: Self.main, among: both) == CGPoint(x: 1408, y: 938))
+        #expect(PanelSpot.corner.origin(saved: nil, size: Self.size, on: Self.left, among: both) == CGPoint(x: -512, y: 738))
+    }
+
+    @Test func theIslandKeepsItsScreenDuringARecording() {
+        let prompt = IslandState.prompt(MeetingApp.known[0])
+        #expect(IslandPanel.picksScreen(for: prompt, recording: nil, last: "a", isShown: true))
+        #expect(IslandPanel.picksScreen(for: .recording, recording: "b", last: "a", isShown: true))
+        #expect(IslandPanel.picksScreen(for: .problem(""), recording: "b", last: "a", isShown: true)) // it started without the screen
+        #expect(!IslandPanel.picksScreen(for: .marked(1), recording: "b", last: "b", isShown: true))
+        #expect(!IslandPanel.picksScreen(for: .recording, recording: "b", last: "b", isShown: false)) // hidden for a while
+        #expect(!IslandPanel.picksScreen(for: .recording, recording: nil, last: "b", isShown: true)) // being saved
+        #expect(IslandPanel.picksScreen(for: .problem(""), recording: nil, last: "b", isShown: false))
+    }
+}
+
 /// Records no screen: its start leaves a file, and lasts until the test ends it.
 nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable {
     override class var hasPermission: Bool { true }
