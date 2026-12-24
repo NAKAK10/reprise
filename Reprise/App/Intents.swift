@@ -41,6 +41,7 @@ nonisolated struct CopyLastCallIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let model = AppModel.shared
+        await model.store.libraryRead() // launched by Shortcuts, there would seem to be no calls yet
         guard let last = model.store.recordings.first(where: { !model.isLive($0) }) else { throw Failure("There are no saved calls yet.") }
         let brief = model.store.brief(of: last)
         NSPasteboard.general.clearContents()
@@ -98,21 +99,25 @@ struct CallEntity: IndexedEntity {
 /// opening one call read the whole library's.
 nonisolated struct CallQuery: EnumerableEntityQuery, EntityStringQuery {
     @MainActor func entities(for identifiers: [CallEntity.ID]) async throws -> [CallEntity] {
-        entities(saved.filter { identifiers.contains($0.id) })
+        entities(await saved.filter { identifiers.contains($0.id) })
     }
 
     @MainActor func entities(matching string: String) async throws -> [CallEntity] {
-        entities(saved).filter { [$0.title, $0.transcript].contains { $0.localizedStandardContains(string) } || $0.participants.contains { $0.localizedStandardContains(string) } }
+        entities(await saved).filter { [$0.title, $0.transcript].contains { $0.localizedStandardContains(string) } || $0.participants.contains { $0.localizedStandardContains(string) } }
     }
 
-    @MainActor func suggestedEntities() async throws -> [CallEntity] { entities(Array(saved.prefix(10))) }
+    @MainActor func suggestedEntities() async throws -> [CallEntity] { entities(Array(await saved.prefix(10))) }
 
-    @MainActor func allEntities() async throws -> [CallEntity] { entities(saved) }
+    @MainActor func allEntities() async throws -> [CallEntity] { entities(await saved) }
 
-    /// Newest first: a call still being recorded has nothing to open or read yet.
+    /// Newest first: a call still being recorded has nothing to open or read yet. Once the library is
+    /// read: launched by Spotlight or Shortcuts, there would seem to be no calls.
     @MainActor private var saved: [Recording] {
-        let model = AppModel.shared
-        return model.store.recordings.filter { !model.isLive($0) }
+        get async {
+            let model = AppModel.shared
+            await model.store.libraryRead()
+            return model.store.recordings.filter { !model.isLive($0) }
+        }
     }
 
     @MainActor private func entities(_ recordings: [Recording]) -> [CallEntity] { recordings.map(AppModel.shared.store.entity) }

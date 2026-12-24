@@ -419,6 +419,57 @@ struct TranscriptionServiceTests {
     }
 }
 
+/// Reads the library as a store does, and holds the reads numbered in `holding` (from 1) once they've
+/// read it, until they're let through: what they give the store is what was there before.
+private actor HeldReads {
+    private let holding: Set<Int>
+    private(set) var started = 0, mostAtOnce = 0
+    private var reading = 0, haveRead = 0, haveReturned = 0
+    private var held: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var released: Set<Int> = []
+    private var waiting: [(returned: Bool, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    init(holding: Set<Int>) { self.holding = holding }
+
+    func read(_ root: URL) async -> RecordingStore.Files? {
+        started += 1
+        let number = started
+        reading += 1
+        mostAtOnce = max(mostAtOnce, reading)
+        let files = await RecordingStore.readLibrary(at: root)
+        haveRead += 1
+        wake()
+        if holding.contains(number), !released.contains(number) { await withCheckedContinuation { held[number] = $0 } }
+        reading -= 1
+        haveReturned += 1
+        wake()
+        return files
+    }
+
+    func release(_ number: Int) {
+        released.insert(number)
+        held.removeValue(forKey: number)?.resume()
+    }
+
+    /// Once `count` reads have read the library: those held are holding.
+    func reached(_ count: Int) async { await wait(returned: false, count) }
+    /// Once `count` reads have given the store what they read.
+    func returned(_ count: Int) async { await wait(returned: true, count) }
+
+    private func wait(returned: Bool, _ count: Int) async {
+        guard (returned ? haveReturned : haveRead) < count else { return }
+        await withCheckedContinuation { waiting.append((returned, count, $0)) }
+    }
+
+    private func wake() {
+        waiting.removeAll { waiter in
+            guard (waiter.returned ? haveReturned : haveRead) >= waiter.count else { return false }
+            waiter.continuation.resume()
+            return true
+        }
+    }
+}
+
 /// One at a time: they look at what gets into the one scratch library, and lock it.
 @MainActor @Suite(.serialized) struct RecordingStoreTests {
     let store = RecordingStore()
@@ -726,7 +777,7 @@ struct TranscriptionServiceTests {
         #expect(!FileManager.default.fileExists(atPath: recording.folder.path))
         #expect(store.current(recording.id)?.id == saved.id) // for a view that still holds the call as it was
         #expect(store.recordings.filter { $0.title == "Standup" }.count == 1)
-        store.reload()
+        await store.reload().value
         let read = try #require(store.recordings.first { $0.id == saved.id })
         #expect(read.title == "Standup" && store.transcript(of: read) == "Hello")
         #expect(try Data(contentsOf: read.audioURL) == Data([1, 2, 3]))
@@ -745,7 +796,7 @@ struct TranscriptionServiceTests {
         }
         let saved = try await moving
         defer { try? FileManager.default.removeItem(at: saved.folder) }
-        store.reload()
+        await store.reload().value
         #expect(store.recordings.first { $0.id == saved.id }?.title == "Interview")
         #expect(!store.recordings.contains { $0.id == recording.id })
     }
@@ -819,7 +870,7 @@ struct TranscriptionServiceTests {
         try files.createDirectory(at: halfMoved, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: discardedFolder) }
 
-        model.store.reload()
+        await model.store.reload().value
         model.recover()
         await model.savingWaiting?.value
         let library = model.store.recordings
@@ -1010,15 +1061,153 @@ struct TranscriptionServiceTests {
     }
 
     /// A folder duplicated or renamed in Finder is a recording of its own, so it plays and trashes itself.
-    @Test func recordingIsItsFolder() throws {
+    @Test func recordingIsItsFolder() async throws {
         let recording = try store.create(app: nil, at: .now, inLibrary: true)
         store.save(recording)
         let copy = RecordingStore.root.appending(path: "\(recording.id) copy", directoryHint: .isDirectory)
         defer { [recording.folder, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
         try FileManager.default.copyItem(at: recording.folder, to: copy)
-        store.reload()
+        await store.reload().value
         #expect(store.recordings.contains { $0.id == recording.id })
         #expect(store.recordings.first { $0.id == "\(recording.id) copy" }?.folder == copy)
+    }
+
+    /// A call saved in the library, as one added from a file is.
+    private func libraryCall(titled title: String = "Call") throws -> Recording {
+        var recording = try store.create(app: nil, at: .now, inLibrary: true)
+        recording.title = title
+        store.save(recording)
+        return recording
+    }
+
+    /// Renamed, starred, deleted, put back, added and saved into the library while it was read: what
+    /// the read found is older, and undoes none of it.
+    @Test func changesDuringAReadStay() async throws {
+        let files = FileManager.default
+        let renamed = try libraryCall(), starred = try libraryCall(), deleted = try libraryCall(), putBack = try libraryCall()
+        let unsaved = try call(titled: "Moved", at: .now + 120) // of another time, as the one added: not to get the name the deleted one leaves
+        defer { for call in [renamed, starred, deleted, putBack, unsaved] { try? files.removeItem(at: call.folder) } }
+        let reads = HeldReads(holding: [2])
+        let store = RecordingStore(read: { await reads.read($0) })
+        await store.libraryRead()
+        let reading = store.reload()
+        await reads.reached(2) // it has the library as it was
+
+        var call = renamed
+        call.title = "Interview"
+        store.save(call)
+        call = starred
+        call.favorite = true
+        store.save(call)
+        let trashed = [store.delete(deleted), store.delete(putBack)]
+        defer { for folder in trashed.compactMap(\.self) { try? files.removeItem(at: folder) } }
+        #expect(throws: Never.self) { try files.moveItem(at: #require(trashed[1]), to: putBack.folder) }
+        store.save(putBack)
+        var added = try store.create(app: nil, at: .now + 60, inLibrary: true)
+        defer { try? files.removeItem(at: added.folder) }
+        added.title = "Added"
+        store.save(added)
+        let moved = try await store.moveToLibrary(unsaved)
+        defer { try? files.removeItem(at: moved.folder) }
+        await reads.release(2)
+        await reading.value
+
+        let ids = store.recordings.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        #expect(store.recordings.filter { $0.id == renamed.id }.map(\.title) == ["Interview"])
+        #expect(store.recordings.filter { $0.id == starred.id }.map(\.favorite) == [true])
+        #expect(!ids.contains(deleted.id) && ids.contains(putBack.id) && ids.contains(added.id))
+        #expect(ids.contains(moved.id) && !ids.contains(unsaved.id))
+    }
+
+    /// The library chosen before was still being read when another took its place: none of its calls
+    /// are shown, before or after that read is done.
+    @Test func aReadOfTheLibraryBeforeIsNotShown() async throws {
+        let files = FileManager.default, library = RecordingStore.root
+        let old = try libraryCall()
+        defer { try? files.removeItem(at: old.folder) }
+        let other = files.temporaryDirectory.appending(path: "reprise-other-\(UUID())", directoryHint: .isDirectory)
+        let aside = files.temporaryDirectory.appending(path: "reprise-aside-\(UUID())", directoryHint: .isDirectory)
+        defer { try? files.removeItem(at: other) }
+        let call = Recording(id: "Other call", title: "Other call", app: nil, startedAt: .now, duration: 0, hasVideo: false)
+        try files.createDirectory(at: other.appending(path: call.id, directoryHint: .isDirectory), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(call).write(to: other.appending(path: "\(call.id)/recording.json"))
+        let reads = HeldReads(holding: [1])
+        let store = RecordingStore(read: { await reads.read($0) })
+        await reads.reached(1)
+
+        // From here on nothing throws: the tests' library is put back whatever happens.
+        setenv("REPRISE_ROOT", other.path, 1)
+        #expect(throws: Never.self) { try files.moveItem(at: library, to: aside) }
+        await store.findLibrary()
+        await store.reload().value
+        let shown = { store.recordings.filter { !$0.isUnsaved }.map(\.id) }
+        #expect(RecordingStore.root.path == other.path)
+        #expect(shown() == [call.id])
+        await reads.release(1)
+        await reads.returned(1)
+        for _ in 0..<20 { await Task.yield() } // for the store to have what that read found
+        #expect(shown() == [call.id])
+
+        try? files.removeItem(at: other)
+        setenv("REPRISE_ROOT", library.path, 1)
+        #expect(throws: Never.self) { try files.moveItem(at: aside, to: library) }
+        await store.findLibrary()
+        #expect(RecordingStore.root.path == library.path)
+    }
+
+    /// Reloaded ten times while the library was read: read once more after, not ten times, and never twice at once.
+    @Test func readsDoNotPileUp() async {
+        let reads = HeldReads(holding: [1])
+        let store = RecordingStore(read: { await reads.read($0) })
+        await reads.reached(1)
+        var reloading = store.reload()
+        for _ in 1..<10 { reloading = store.reload() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(await reads.started == 1)
+        await reads.release(1)
+        await reloading.value
+        #expect(await reads.started == 2)
+        #expect(await reads.mostAtOnce == 1)
+    }
+
+    /// A library not read yet, or that can't be read now, isn't an empty one: no call leaves the list or
+    /// Spotlight for it. Nor does a call whose file can't be read now.
+    @Test func aFailedOrUnfinishedReadIsNotAnEmptyLibrary() async throws {
+        let files = FileManager.default
+        let kept = try libraryCall(), unreadable = try libraryCall()
+        defer { [kept, unreadable].forEach { try? files.removeItem(at: $0.folder) } }
+        let reads = HeldReads(holding: [1])
+        let store = RecordingStore(read: { await reads.read($0) })
+        await reads.reached(1)
+        #expect(store.unread == nil)
+        #expect(store.spotlightChanges(since: [kept.id]).map { $0.gone } == nil)
+        await reads.release(1)
+        await store.libraryRead()
+        #expect(store.isLibraryRead)
+        let shown = store.recordings.map(\.id), library = Set(store.recordings.filter { !$0.isUnsaved }.map(\.id))
+        #expect(library.isSuperset(of: [kept.id, unreadable.id]))
+
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: RecordingStore.root.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: RecordingStore.root.path) }
+        await store.reload().value
+        #expect(store.recordings.map(\.id) == shown)
+        #expect(store.spotlightChanges(since: library)?.gone.isEmpty == true)
+
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: RecordingStore.root.path)
+        let file = unreadable.folder.appending(path: "recording.json")
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        await store.reload().value
+        #expect(store.recordings.contains { $0.id == unreadable.id })
+
+        let launched = RecordingStore()
+        await launched.libraryRead()
+        #expect(launched.unread?.contains(unreadable.id) == true && !launched.isLibraryRead)
+        #expect(!launched.recordings.contains { $0.id == unreadable.id })
+        #expect(launched.spotlightChanges(since: library)?.gone.contains(unreadable.id) == false)
     }
 
     /// Pasted into an agent: who said what and when, the marks, and where the files are.

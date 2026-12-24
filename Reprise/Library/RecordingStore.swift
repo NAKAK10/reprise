@@ -147,16 +147,32 @@ enum CalendarEvents {
         let current = Self.root
         let found = await Task.detached { FileManager.default.fileExists(atPath: current.path) ? current : Self.chosenRoot() }.value
         guard found != current, Self.root == current else { return }
-        Self.root = found
+        use(found)
+    }
+
+    /// Makes `root` the library, and reads its calls.
+    private func use(_ root: URL) {
+        guard root != Self.root else { reload(); return }
+        Self.root = root
+        // The old folder's read may never return (a cloud or a server gone): the new one doesn't wait for it.
+        reading?.cancel()
+        reading = nil
+        unread = nil
+        sweeping = nil
+        recordings.removeAll { !$0.isUnsaved } // their folders are found by the root: they'd point into the new one
         reload()
+    }
+
+    /// Chosen in Settings: not the default folder, nor a development build's scratch one.
+    nonisolated private static func isChosen(_ root: URL) -> Bool {
+        root != defaultRoot && ProcessInfo.processInfo.environment["REPRISE_ROOT"] == nil
     }
 
     /// Makes the library's folder if it isn't there. One chosen in Settings, only where it was: without
     /// its disk or cloud, that would make a folder of the same path that isn't the library.
     nonisolated private static func makeLibrary(at root: URL) throws {
         guard !FileManager.default.fileExists(atPath: root.path) else { return }
-        let isChosen = root != defaultRoot && ProcessInfo.processInfo.environment["REPRISE_ROOT"] == nil
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: !isChosen)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: !isChosen(root))
     }
 
     /// Shows and saves the calls in `folder` from now on: the default folder for none. The calls
@@ -164,12 +180,23 @@ enum CalendarEvents {
     func useLibrary(at folder: URL?) throws {
         let bookmark = try folder.flatMap { $0.path == Self.defaultRoot.path ? nil : try $0.bookmarkData() }
         UserDefaults.standard.set(bookmark, forKey: Self.rootKey)
-        Self.root = Self.chosenRoot()
-        reload()
+        use(Self.chosenRoot())
     }
 
     /// The library's calls, and those not in it yet.
-    private(set) var recordings: [Recording] = []
+    private(set) var recordings: [Recording] = [] {
+        didSet {
+            guard reading != nil else { return }
+            changed.formUnion(recordings.difference(from: oldValue).map {
+                switch $0 { case .insert(_, let call, _), .remove(_, let call, _): call.id }
+            })
+        }
+    }
+    /// The library's calls whose files couldn't be read now (a cloud's not downloaded yet). `nil` until
+    /// the library itself was read.
+    private(set) var unread: Set<Recording.ID>?
+    /// Only then does an empty list mean there are no calls.
+    var isLibraryRead: Bool { unread?.isEmpty == true }
     /// The calls "Don't Save" was chosen for last, the latest first. Out of the library: not searched,
     /// indexed, uploaded or transcribed. Their IDs begin with the folder they're in, so their
     /// files are found as any call's, and none is taken for a call in the library.
@@ -190,15 +217,64 @@ enum CalendarEvents {
     /// The IDs calls got as they were saved, by the ones they had: a view may still hold those.
     @ObservationIgnored private var newIDs: [Recording.ID: Recording.ID] = [:]
 
-    init() { reload() }
+    /// The library is read off the main thread: it may be in a cloud or on a server, slow to list and
+    /// to read, and the app froze meanwhile.
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var readAgain = false
+    /// Changed here while the library is read: what was read of them may be older.
+    @ObservationIgnored private var changed: Set<Recording.ID> = []
+    private let read: @concurrent @Sendable (URL) async -> Files?
 
-    func reload() {
+    /// `read`: the library's files; the tests hold it back.
+    init(read: @escaping @concurrent @Sendable (URL) async -> Files? = RecordingStore.readLibrary(at:)) {
+        self.read = read
+        reload()
+    }
+
+    /// Reads the calls not in the library at once, they're on this Mac, and the library's in the
+    /// background. Asked while it's read, it's read once more after, however often it's asked.
+    @discardableResult func reload() -> Task<Void, Never> {
         forgetTranscripts()
-        let onTheWay = recordings.filter { moving.contains($0.id) }
-        recordings = (Self.calls(in: Self.root) + Self.calls(inOwn: Self.unsavedFolder).filter { !moving.contains($0.id) } + onTheWay)
+        let kept = recordings.filter { !$0.isUnsaved || moving.contains($0.id) }
+        recordings = (kept + Self.calls(inOwn: Self.unsavedFolder).filter { !moving.contains($0.id) })
             .sorted { $0.startedAt > $1.startedAt }
         reloadDiscarded()
-        updateSpotlight()
+        if let reading {
+            readAgain = true
+            return reading
+        }
+        let task = Task { await readCalls() }
+        reading = task
+        return task
+    }
+
+    private func readCalls() async {
+        repeat {
+            readAgain = false
+            changed = []
+            let found = await read(Self.root)
+            guard !Task.isCancelled else { return } // another folder is the library now
+            guard let found else { continue } // the calls shown stay as they were
+            var calls: [Recording] = [], unread: Set<Recording.ID> = []
+            for (id, json) in found where !changed.contains(id) {
+                if let json {
+                    if let call = Self.decode(id, json) { calls.append(call) }
+                } else if let shown = recordings.first(where: { $0.id == id }) {
+                    calls.append(shown) // as it was read last
+                } else {
+                    unread.insert(id)
+                }
+            }
+            recordings = (calls + recordings.filter { $0.isUnsaved || changed.contains($0.id) }).sorted { $0.startedAt > $1.startedAt }
+            self.unread = unread
+            updateSpotlight()
+        } while readAgain
+        reading = nil
+    }
+
+    /// Waits for the library to be read the first time: until then, there seem to be no calls.
+    func libraryRead() async {
+        while unread == nil, let reading { await reading.value }
     }
 
     private func reloadDiscarded() {
@@ -213,23 +289,46 @@ enum CalendarEvents {
     }
 
     private static func calls(inOwn folder: String) -> [Recording] {
-        calls(in: local.appending(path: folder, directoryHint: .isDirectory)).map { call in
-            var call = call
-            call.id = "\(folder)/\(call.id)"
-            return call
+        ((try? files(in: local.appending(path: folder, directoryHint: .isDirectory))) ?? []).compactMap { file in
+            file.json.flatMap { decode("\(folder)/\(file.id)", $0) }
         }
     }
 
-    private static func calls(in library: URL) -> [Recording] {
+    /// Each call's folder name and its `recording.json`: `nil` when it's there but can't be read now.
+    typealias Files = [(id: Recording.ID, json: Data?)]
+
+    nonisolated private static func files(in folder: URL) throws -> Files {
+        // Not hidden ones: a call being trimmed or copied in is put together in one.
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles).compactMap { call -> (id: Recording.ID, json: Data?)? in
+            do {
+                return (call.lastPathComponent, try Data(contentsOf: call.appending(path: "recording.json")))
+            } catch CocoaError.fileReadNoSuchFile {
+                return nil // not a call
+            } catch {
+                return call.hasDirectoryPath ? (call.lastPathComponent, nil) : nil // a stray file isn't a call
+            }
+        }
+    }
+
+    /// The library's files, read off the main thread. `nil`: the library couldn't be read.
+    @concurrent static func readLibrary(at root: URL) async -> Files? {
+        do {
+            return try files(in: root)
+        } catch CocoaError.fileReadNoSuchFile where !isChosen(root) {
+            return [] // made with the first call saved
+        } catch {
+            log.error("Could not read the library: \(error.localizedDescription, privacy: .public)")
+            DebugLog.shared.write("library", "Could not read the library \(root.path): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private static func decode(_ id: Recording.ID, _ json: Data) -> Recording? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        // Not hidden ones: a call being trimmed or copied in is put together in one.
-        let folders = (try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
-        return folders.compactMap { folder in
-            var recording = try? decoder.decode(Recording.self, from: Data(contentsOf: folder.appending(path: "recording.json")))
-            recording?.id = folder.lastPathComponent // a folder copied or renamed in Finder is that folder, not the one it came from
-            return recording
-        }
+        var recording = try? decoder.decode(Recording.self, from: json)
+        recording?.id = id // a folder copied or renamed in Finder is that folder, not the one it came from
+        return recording
     }
 
     /// With its transcript read for it, not kept: Spotlight and Shortcuts ask in the background,
@@ -247,6 +346,14 @@ enum CalendarEvents {
     private static let indexedKey = "spotlightIndexed.1"
     @ObservationIgnored private var spotlightWork: Task<Void, Never>?
 
+    /// The calls Spotlight doesn't have yet, and those gone from the library. `nil` until the library is
+    /// read: every call would seem gone. One whose files can't be read now isn't.
+    func spotlightChanges(since indexed: Set<Recording.ID>) -> (new: [Recording], gone: Set<Recording.ID>)? {
+        guard let unread else { return nil }
+        let saved = recordings.filter { !$0.isUnsaved }
+        return (saved.filter { !indexed.contains($0.id) }, indexed.subtracting(saved.map(\.id)).subtracting(unread))
+    }
+
     /// Indexes the calls Spotlight doesn't have yet, and removes those gone from the library.
     private func updateSpotlight() {
         guard Self.indexesSpotlight else { return }
@@ -254,17 +361,18 @@ enum CalendarEvents {
             // A discard can follow an index request before Spotlight has finished adding the call.
             await previous?.value
             let indexed = Set(UserDefaults.standard.stringArray(forKey: Self.indexedKey) ?? [])
-            let saved = recordings.filter { !$0.isUnsaved }
-            let new = saved.filter { !indexed.contains($0.id) }
-            let ids = saved.map(\.id)
-            let gone = indexed.subtracting(ids)
-            guard !new.isEmpty || !gone.isEmpty else { return }
-            let entities = new.map(entity)
+            guard let changes = spotlightChanges(since: indexed), !changes.new.isEmpty || !changes.gone.isEmpty else { return }
+            let (new, gone) = changes
+            // Off the main thread: a new library has every call's transcript to read.
+            let root = Self.root, transcriptURLs = new.map(\.transcriptURL)
+            let transcripts = await Task.detached { transcriptURLs.map { try? String(contentsOf: $0, encoding: .utf8) } }.value
+            guard Self.root == root else { return } // another folder is the library now
+            let entities = zip(new, transcripts).map { CallEntity($0, transcript: $1) }
             // Noted once Spotlight has them: noted before, calls it failed to take were never offered again.
             do {
                 if !gone.isEmpty { try await CSSearchableIndex.default().deleteAppEntities(identifiedBy: Array(gone), ofType: CallEntity.self) }
                 if !entities.isEmpty { try await CSSearchableIndex.default().indexAppEntities(entities) }
-                UserDefaults.standard.set(ids, forKey: Self.indexedKey)
+                UserDefaults.standard.set(Array(indexed.subtracting(gone).union(new.map(\.id))), forKey: Self.indexedKey)
             } catch {
                 log.error("Spotlight didn't take the calls: \(error.localizedDescription, privacy: .public)")
                 DebugLog.shared.write("library", "Spotlight didn't take the calls: \(error.localizedDescription)")
@@ -538,11 +646,25 @@ enum CalendarEvents {
 
     /// Deletes the early capture of calls nobody chose to record (Reprise quit while it asked):
     /// a folder with an audio stream but no `recording.json`. In the library too, where Reprise
-    /// recorded once.
+    /// recorded once: there off the main thread, as the library may be slow to list. The app's own
+    /// folders at once, before a new recording begins.
     func deleteUnanswered() {
+        for own in [Self.unsavedFolder, Self.discardedFolder] { Self.deleteUnanswered(in: Self.local.appending(path: own, directoryHint: .isDirectory)) }
+        let root = Self.root
+        sweeping = Task.detached { Self.deleteUnanswered(in: root) }
+    }
+
+    /// The library's left-overs being deleted.
+    @ObservationIgnored private var sweeping: Task<Void, Never>?
+
+    /// Once the library's left-overs are deleted.
+    func swept() async {
+        await sweeping?.value
+    }
+
+    nonisolated private static func deleteUnanswered(in parent: URL) {
         let files = FileManager.default
-        let own = [Self.unsavedFolder, Self.discardedFolder].map { Self.local.appending(path: $0, directoryHint: .isDirectory) }
-        for folder in ([Self.root] + own).flatMap({ (try? files.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }) {
+        for folder in (try? files.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? [] {
             let name = folder.lastPathComponent
             if [Self.silenceTrimPrefix, Self.movePrefix].contains(where: { name.hasPrefix($0) && UUID(uuidString: String(name.dropFirst($0.count))) != nil }) {
                 // A quit during the cut or just after the swap can leave a staging folder, and so can one during a move.
@@ -595,7 +717,7 @@ enum CalendarEvents {
         return recording
     }
 
-    private static let silenceTrimPrefix = ".silence-trim-"
+    nonisolated private static let silenceTrimPrefix = ".silence-trim-"
 
     private func trimSilence(from recording: Recording, remuxed: Bool) async -> Recording? {
         let files = FileManager.default
@@ -762,12 +884,17 @@ enum CalendarEvents {
 
     /// Moves the screen recordings of calls older than Settings keep them to the Trash. The calls
     /// stay, with their sound: the movie takes most of a call's space.
-    func trashOldScreens() {
+    func trashOldScreens() async {
         let days = UserDefaults.standard.integer(forKey: Self.keepScreenKey)
         guard days > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-Double(days) * 86_400)
-        for var recording in recordings where !recording.isUnsaved && recording.startedAt < cutoff && FileManager.default.fileExists(atPath: recording.videoURL.path) {
-            guard (try? FileManager.default.trashItem(at: recording.videoURL, resultingItemURL: nil)) != nil else { continue }
+        let old = recordings.filter { !$0.isUnsaved && $0.startedAt < cutoff }.map { ($0.id, $0.videoURL) }
+        // Looked for off the main thread: the library may be in a cloud or on a server.
+        let found = await Task.detached { old.filter { FileManager.default.fileExists(atPath: $0.1.path) } }.value
+        for (id, video) in found {
+            // Still there, and in the same folder: it may have been deleted or saved anew meanwhile.
+            guard var recording = recordings.first(where: { $0.id == id }), recording.videoURL == video,
+                  (try? FileManager.default.trashItem(at: video, resultingItemURL: nil)) != nil else { continue }
             log.notice("Moved the screen recording of \(recording.id, privacy: .public) to the Trash")
             DebugLog.shared.write("library", "Moved the screen recording of \(recording.id) to the Trash")
             recording.hasVideo = false
@@ -795,6 +922,13 @@ enum CalendarEvents {
         return trashed as URL?
     }
 
+    /// Takes back a call whose file couldn't be added: its folder, with what was copied in.
+    func remove(_ recording: Recording) {
+        try? FileManager.default.removeItem(at: recording.folder)
+        recordings.removeAll { $0.id == recording.id }
+        updateSpotlight()
+    }
+
     // MARK: In and out of the library
 
     /// Moves a call from the app's own folder into the library: one just saved, waiting, or discarded.
@@ -803,6 +937,7 @@ enum CalendarEvents {
         moving.insert(recording.id)
         defer { moving.remove(recording.id) }
         await findLibrary()
+        await swept() // a call being copied in is under a hidden name the sweep would take for a left-over
         let source = recording.folder, library = Self.root
         let id: Recording.ID
         do {

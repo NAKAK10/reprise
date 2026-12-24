@@ -93,20 +93,31 @@ enum IslandState: Equatable {
         store.deleteUnanswered()
         // Finish recordings that were cut short last time (crash, force quit, power loss). Until then
         // they're being saved: not shared, trashed or transcribed mid-save. Quitting mid-save is fine,
-        // the next launch does it again.
-        let cut = store.recordings.filter { FileManager.default.fileExists(atPath: $0.partialAudioURL.path) }
+        // the next launch does it again. The unsaved ones at once: they're on this Mac.
+        let cut = store.recordings.filter { $0.isUnsaved && FileManager.default.fileExists(atPath: $0.partialAudioURL.path) }
         saving.formUnion(cut.map(\.id))
         savingWaiting = Task {
-            for recording in cut {
-                DebugLog.shared.write("recording", "Recovering unfinished recording: \(recording.id)")
-                let recovered = await store.finalize(recording)
-                saving.remove(recording.id)
-                hidePillOnceSaved()
-                await saveWaiting(recovered.id) // unless it's in the library, where Reprise recorded once
-            }
-            store.trashOldScreens()
+            for recording in cut { await recover(recording) }
+            // Then those in the library, where Reprise recorded once: once it's read and swept, and
+            // looked for off the main thread, as the library may be in a cloud or on a server.
+            await store.swept()
+            await store.libraryRead()
+            let candidates = store.recordings.filter { !$0.isUnsaved && !isLive($0) }.map { ($0.id, $0.partialAudioURL) }
+            let found = await Task.detached { candidates.filter { FileManager.default.fileExists(atPath: $0.1.path) }.map(\.0) }.value
+            let inLibrary = store.recordings.filter { found.contains($0.id) && !$0.isUnsaved && !isLive($0) } // still there meanwhile
+            saving.formUnion(inLibrary.map(\.id))
+            for recording in inLibrary { await recover(recording) }
+            await store.trashOldScreens()
         }
         saveWaiting()
+    }
+
+    private func recover(_ recording: Recording) async {
+        DebugLog.shared.write("recording", "Recovering unfinished recording: \(recording.id)")
+        let recovered = await store.finalize(recording)
+        saving.remove(recording.id)
+        hidePillOnceSaved()
+        await saveWaiting(recovered.id) // unless it's in the library already
     }
 
     /// The calls being saved that waited for it, one after another.
@@ -496,7 +507,7 @@ enum IslandState: Equatable {
         }
         if recording.id != oldID { saving.remove(oldID) }
         guard let named = await moveToLibrary(recording) else { return hidePillOnceSaved() }
-        store.trashOldScreens()
+        Task { await store.trashOldScreens() } // what follows doesn't wait for the library's disk
         log.notice("Recording saved: \(named.id, privacy: .public), \(Int(named.duration))s")
         DebugLog.shared.write("recording", "Recording saved: \(named.id), \(named.duration)s")
         if self.session == nil {
@@ -713,12 +724,13 @@ enum IslandState: Equatable {
     /// `shown`: the library's list as it's shown, maybe searched.
     func delete(_ recording: Recording, shown: [Recording], undo: UndoManager?) {
         guard !isLive(recording) else { return } // stop first; otherwise capture continues into the Trash
+        let kept = store.recordings.first { $0.id == recording.id } ?? recording
         guard let trashed = store.delete(recording) else { return }
         if selection == recording.id { selection = Self.next(after: recording.id, in: shown.map(\.id)) }
         // Edit > Undo puts it back, as in Finder and Mail.
         undo?.registerUndo(withTarget: self) { model in
             guard (try? FileManager.default.moveItem(at: trashed, to: recording.folder)) != nil else { return }
-            model.store.reload()
+            model.store.save(kept) // back in the list at once
             model.selection = recording.id
         }
         undo?.setActionName(String(localized: "Move to Trash"))
@@ -835,9 +847,8 @@ enum IslandState: Equatable {
             log.error("Couldn't add a file: \(error.localizedDescription, privacy: .public)")
             DebugLog.shared.write("recording", "Couldn't add a file: \(error.localizedDescription)")
             if let added {
-                try? FileManager.default.removeItem(at: added.folder) // only what was copied in
+                store.remove(added) // only what was copied in
                 saving.remove(added.id)
-                store.reload()
             }
             show(.problem(String(localized: "Couldn't add “\(name)”: \(error.localizedDescription)")), for: .seconds(6))
         }

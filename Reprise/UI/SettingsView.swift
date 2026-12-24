@@ -81,7 +81,7 @@ private struct GeneralSettings: View {
                     Text("Keep screen recordings")
                     Text("Older ones go to the Trash. Their calls stay, with the sound.")
                 }
-                .onChange(of: keepScreenDays) { model.store.trashOldScreens() }
+                .onChange(of: keepScreenDays) { Task { await model.store.trashOldScreens() } }
             }
             Section("Recording") {
                 Toggle(isOn: $recordFromStart) {

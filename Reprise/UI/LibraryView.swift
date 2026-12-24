@@ -127,7 +127,7 @@ struct LibraryView: View {
                 DiscardedDetail(recording: discarded, model: model)
                     .id(discarded.id)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
-            } else if model.store.recordings.isEmpty {
+            } else if model.store.recordings.isEmpty && model.store.isLibraryRead {
                 ContentUnavailableView {
                     Label("No Calls Yet", systemImage: "waveform")
                 } description: {
@@ -138,7 +138,8 @@ struct LibraryView: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: model.selection)
-        .navigationSubtitle(Text("^[\(model.store.recordings.count) call](inflect: true)"))
+        // Not "0 calls" before the library is read.
+        .navigationSubtitle(model.store.recordings.isEmpty && !model.store.isLibraryRead ? Text(verbatim: "") : Text("^[\(model.store.recordings.count) call](inflect: true)"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: model.toggleRecording) {
@@ -151,6 +152,9 @@ struct LibraryView: View {
         .onAppear {
             if model.selection == nil { model.selection = model.store.recordings.first?.id }
             DispatchQueue.main.async { listFocused = true } // arrows browse calls right away
+        }
+        .onChange(of: model.store.unread == nil) { _, reading in // the window may open before the library is read
+            if !reading, model.selection == nil { model.selection = model.store.recordings.first?.id }
         }
         .onDisappear { model.store.forgetTranscripts() } // read for the search and the calls opened; the window's gone
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
