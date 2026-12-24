@@ -729,32 +729,12 @@
         }
       }
     },
-    "Display to record" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Какой дисплей записывать"
-          }
-        }
-      }
-    },
     "Don't Record" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не записывать"
-          }
-        }
-      }
-    },
-    "Don't Record the Screen" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не записывать экран"
           }
         }
       }
@@ -1861,32 +1841,12 @@
         }
       }
     },
-    "Recording the screen too: %@" : {
+    "Recording the screen: %@. Drag the pill to another display to record that one instead." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Экран тоже записывается: %@"
-          }
-        }
-      }
-    },
-    "Recording the screen: %@" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Записывается экран: %@"
-          }
-        }
-      }
-    },
-    "Recording the screen: %@. Switch to another display" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Записывается экран: %@. Переключить на другой дисплей"
+            "value" : "Записывается экран: %@. Чтобы записывать другой дисплей, перетащите капсулу на него."
           }
         }
       }
@@ -2007,6 +1967,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Перезапустить Reprise"
+          }
+        }
+      }
+    },
+    "Release to record %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отпустите, чтобы записывать %@"
           }
         }
       }
@@ -2547,16 +2517,6 @@
         }
       }
     },
-    "Switch the Display" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переключить дисплей"
-          }
-        }
-      }
-    },
     "Switched it on? Relaunch to finish." : {
       "localizations" : {
         "ru" : {
@@ -2587,16 +2547,6 @@
         }
       }
     },
-    "The chosen display isn't connected" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбранный дисплей не подключён"
-          }
-        }
-      }
-    },
     "The disk is full. Reprise keeps the call's sound until there's space." : {
       "localizations" : {
         "ru" : {
@@ -2613,16 +2563,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Дисплей не подключён."
-          }
-        }
-      }
-    },
-    "The display with the call" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Дисплей со звонком"
           }
         }
       }

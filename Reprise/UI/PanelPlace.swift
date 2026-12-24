@@ -21,14 +21,25 @@ nonisolated enum PanelSpot {
             ?? screens.first
     }
 
-    /// The remembered spot if it's still on a screen, otherwise this one on `screen`.
-    func origin(saved: CGPoint?, size: CGSize, on screen: Screen, among screens: [Screen]) -> CGPoint {
-        if let saved, screens.contains(where: { $0.visibleFrame.intersects(core(of: CGRect(origin: saved, size: size))) }) { return saved }
+    /// The remembered spot if it's still on a screen, otherwise this one on `screen`. `staying`: only
+    /// if it's on that one.
+    func origin(saved: CGPoint?, size: CGSize, on screen: Screen, among screens: [Screen], staying: Bool = false) -> CGPoint {
+        if let saved, !staying || self.screen(of: CGRect(origin: saved, size: size), among: screens)?.id == screen.id, screens.contains(where: { $0.visibleFrame.intersects(core(of: CGRect(origin: saved, size: size))) }) { return saved }
         let visible = screen.visibleFrame
         return switch self {
         case .top: CGPoint(x: (screen.frame.midX - size.width / 2).rounded(), y: (visible.maxY - size.height).rounded())
         case .corner: CGPoint(x: (visible.maxX - size.width - 12).rounded(), y: (visible.maxY - size.height - 12).rounded())
         }
+    }
+
+    /// The screen a panel is on: the one under the middle of what's seen of it, or the nearest one if
+    /// that's between screens.
+    func screen(of panel: CGRect, among screens: [Screen]) -> Screen? {
+        let core = core(of: panel), middle = CGPoint(x: core.midX, y: core.midY)
+        let distance = { (rect: CGRect) in
+            hypot(max(rect.minX - middle.x, 0, middle.x - rect.maxX), max(rect.minY - middle.y, 0, middle.y - rect.maxY))
+        }
+        return screens.first { $0.frame.contains(middle) } ?? screens.min { distance($0.frame) < distance($1.frame) }
     }
 
     /// The part to have on a screen, or the panel is as good as gone: the pill at its smallest, not
@@ -48,10 +59,14 @@ final class PanelPlace {
     private let key: String
     private let spot: PanelSpot
     private let call: () -> MeetingApp?
-    private var display: Display.ID?
+    /// The display the panel is on, once it's put there.
+    private(set) var display: Display.ID?
+    /// Picked anew, the panel goes to the user's spot on any screen. From then on only while that's on
+    /// its own: displays moved around may have put the spot on another.
+    private var isSettled = false
     /// The panel goes to the user's spot, if there is one. Not once its screen was gone.
     private var usesSaved = true
-    /// Where Reprise itself last put the panel. `setFrameOrigin` posts `didMove` too, and
+    /// Where Reprise itself or the user last put the panel. `setFrameOrigin` posts `didMove` too, and
     /// remembering those spots would pin the panel there after a display change.
     private var placed = CGPoint.zero
     /// The screens then. Once they change, macOS moves windows by itself, before it says so.
@@ -64,7 +79,15 @@ final class PanelPlace {
 
     func pickScreen() {
         display = Self.screenInUse(call())
-        usesSaved = true
+        (usesSaved, isSettled) = (true, false)
+    }
+
+    /// Takes the panel to this display: to the user's spot if that's on it. It isn't remembered.
+    func move(_ panel: NSPanel?, to display: Display.ID) {
+        guard display != self.display else { return }
+        self.display = display
+        (usesSaved, isSettled) = (true, true)
+        if let panel { put(panel) }
     }
 
     /// Takes the windows' bounds as they are now: no permission, and nothing to wait for.
@@ -89,22 +112,26 @@ final class PanelPlace {
         if !screens.contains(where: { $0.id == display }) { display = Self.screenInUse(call()) }
         guard let screen = screens.first(where: { $0.id == display }) else { return nil }
         let saved = usesSaved ? UserDefaults.standard.string(forKey: key).map(NSPointFromString) : nil
-        let origin = spot.origin(saved: saved, size: size, on: screen, among: screens)
+        let origin = spot.origin(saved: saved, size: size, on: screen, among: screens, staying: isSettled)
         usesSaved = origin == saved
+        display = spot.screen(of: CGRect(origin: origin, size: size), among: screens)?.id
+        isSettled = true
         return origin
     }
 
     /// For the panel's `windowDidMove`: only a drag picks a spot.
     func moved(_ panel: NSPanel) {
         guard panel.isVisible, panel.frame.origin != placed, NSScreen.screens.map(\.frame) == frames else { return }
-        UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: key)
+        placed = panel.frame.origin
+        UserDefaults.standard.set(NSStringFromPoint(placed), forKey: key)
         usesSaved = true
+        display = spot.screen(of: panel.frame, among: Self.screens)?.id
     }
 
-    /// Forgets the user's spot.
-    func reset(_ panel: NSPanel?) {
+    /// Forgets the user's spot. `staying`: the panel goes to its usual one on the same screen.
+    func reset(_ panel: NSPanel?, staying: Bool = false) {
         UserDefaults.standard.removeObject(forKey: key)
-        pickScreen()
+        if !staying { pickScreen() }
         if let panel { put(panel) }
     }
 

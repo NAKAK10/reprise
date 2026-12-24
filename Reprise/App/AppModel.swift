@@ -16,18 +16,17 @@ enum IslandState: Equatable {
     case problem(String)
     /// A moment of the call was marked, this many seconds in.
     case marked(TimeInterval)
+    /// The screen recording switched to the display with this name.
+    case switched(String)
 }
 
-/// A display to choose, or Automatic, in the island's menus, the menu bar and Settings.
+/// A display to choose in the menu bar.
 struct ScreenOption: Identifiable {
-    let id: String
+    let id: Display.ID
     let title: String
     var detail: String?
     let isOn: Bool
     let choose: () -> Void
-
-    /// On one line, for a menu.
-    var line: String { detail.map { "\(title) · \($0)" } ?? title }
 }
 
 /// The app's brain: listens for calls, runs recordings, owns the library.
@@ -70,11 +69,6 @@ struct ScreenOption: Identifiable {
     }
 
     let displays = Displays()
-    /// The UUID of the display to record, nil for the one that shows the call. Kept while that display
-    /// isn't connected, for when it is again.
-    var chosenDisplay = UserDefaults.standard.string(forKey: "recordedDisplay") {
-        didSet { UserDefaults.standard.set(chosenDisplay, forKey: "recordedDisplay") }
-    }
 
     struct Session {
         var recording: Recording
@@ -84,6 +78,8 @@ struct ScreenOption: Identifiable {
         var display: Display.ID?
         /// The display asked for last, while the recording switches to it.
         var nextDisplay: Display.ID?
+        /// It was picked in the menu bar: the pill moves there once it's recorded.
+        var movesPill = false
         /// The screen recording asked for mid-call, while it starts.
         var addingScreen: Task<Void, Never>?
     }
@@ -92,6 +88,7 @@ struct ScreenOption: Identifiable {
         detector.onStart = { [unowned self] app in Task { await callStarted(app) } }
         detector.onEnd = { [unowned self] app in callEnded(app) }
         guard !isTesting else { return } // no calls and no repairs: the tests drive the pieces themselves
+        UserDefaults.standard.removeObject(forKey: "recordedDisplay") // chosen in Settings before the pill's screen was recorded
         detector.start()
         // Otherwise the recording goes on through sleep: the room all night long.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [unowned self] _ in
@@ -308,13 +305,18 @@ struct ScreenOption: Identifiable {
             startingID = recording.id
             store.save(recording)
 
+            pillHidden = !UserDefaults.standard.bool(forKey: "showRecordingPill")
+            pillDrop = nil
             // Keep the audio going without the screen; a call is more important than its picture.
             var screen: ScreenRecorder?
             var display: Display.ID?
             var screenProblem: String?
             if recordScreen {
+                startsScreen = true
+                defer { startsScreen = false }
+                IslandPanel.pickScreen(for: recording.id) // now, as the pill's is the one recorded
                 do {
-                    (screen, display) = try await startScreen(of: recording, on: .setting(chosenDisplay))
+                    (screen, display) = try await startScreen(of: recording, on: pillsDisplay)
                     recording.hasVideo = true
                 } catch { screenProblem = error.localizedDescription }
             }
@@ -322,8 +324,8 @@ struct ScreenOption: Identifiable {
             log.notice("Recording started: \(recording.id, privacy: .public), screen: \(screen != nil)")
             DebugLog.shared.write("recording", "Recording started: \(recording.id), screen: \(screen != nil)")
             if recording.hasVideo { store.save(recording) }
-            pillHidden = !UserDefaults.standard.bool(forKey: "showRecordingPill")
             pillHidden ? show(.recording, for: .seconds(2)) : show(.recording)
+            if let display { join(pillAndScreen: display) }
             if let screenProblem {
                 DebugLog.shared.write("recording", "Screen capture unavailable for \(recording.id): \(screenProblem)")
                 show(.problem(screenProblem), for: .seconds(8))
@@ -338,7 +340,7 @@ struct ScreenOption: Identifiable {
     }
 
     /// Starts recording the screen into the call's folder. What it throws says why there's no picture.
-    private func startScreen(of recording: Recording, on choice: Display.Choice, midCall: Bool = false) async throws -> (ScreenRecorder, Display.ID) {
+    private func startScreen(of recording: Recording, on asked: Display.ID?, midCall: Bool = false) async throws -> (ScreenRecorder, Display.ID) {
         let recorder = newScreenRecorder()
         guard type(of: recorder).hasPermission else {
             UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
@@ -356,9 +358,9 @@ struct ScreenOption: Identifiable {
             }
         }
         do {
-            let pick = try await recorder.start(url: recording.videoURL, showing: recording.app, on: choice)
-            DebugLog.shared.write("recording", "Screen of \(recording.id): \(name(of: pick.id)), \(pick.automatic ? "automatic" : "chosen")")
-            return (recorder, pick.id)
+            let display = try await recorder.start(url: recording.videoURL, showing: recording.app, on: asked)
+            DebugLog.shared.write("recording", "Screen of \(recording.id): \(name(of: display)), \(asked == nil ? "automatic" : "the pill's or chosen")")
+            return (recorder, display)
         } catch {
             try? FileManager.default.removeItem(at: recording.videoURL) // what the failed start left
             throw Failure("Recording without the screen: \(error.localizedDescription)")
@@ -372,15 +374,16 @@ struct ScreenOption: Identifiable {
     var canAddScreen: Bool { session.map { $0.screen == nil && $0.addingScreen == nil } ?? false }
 
     /// Records the screen too, from now until the recording ends. Only this recording's: the setting
-    /// for the next ones stays as it is. `chosen`: the display to record, otherwise the setting's.
+    /// for the next ones stays as it is. `chosen`: the display to record, otherwise the pill's.
     func addScreen(on chosen: Display.ID? = nil) {
         guard canAddScreen, let session else { return } // a double-click must not start two recorders
         let recording = session.recording
+        pillDrop = nil
         self.session?.addingScreen = Task {
             var screen: ScreenRecorder?
             var display: Display.ID?
             var problem = ""
-            do { (screen, display) = try await startScreen(of: recording, on: chosen.map { .only($0) } ?? .setting(chosenDisplay), midCall: true) } catch { problem = error.localizedDescription }
+            do { (screen, display) = try await startScreen(of: recording, on: chosen ?? pillsDisplay, midCall: true) } catch { problem = error.localizedDescription }
             // The recording ended meanwhile: its save waits for this, and gets no movie of an instant.
             guard self.session?.recording.id == recording.id else {
                 if let screen {
@@ -403,21 +406,27 @@ struct ScreenOption: Identifiable {
             store.save(self.session!.recording)
             log.notice("Screen recording added \(at)s in")
             DebugLog.shared.write("recording", "Screen recording added to \(recording.id) \(at)s in")
+            if let display { join(pillAndScreen: display) }
             try? await Task.sleep(for: .seconds(1)) // as the watch's first look
             saveMovieStart(of: recording.id)
         }
     }
 
     /// Goes on with another display in the same movie. Picked again while it switches, the last one
-    /// picked wins. The stop doesn't wait for this: what comes after it changes nothing.
-    func switchScreen(to display: Display.ID) {
+    /// picked wins. The stop doesn't wait for this: what comes after it changes nothing. `movingPill`: the
+    /// pill goes there too, once it's recorded.
+    func switchScreen(to display: Display.ID, movingPill: Bool = false) {
         guard let session, let screen = session.screen, session.display != nil else { return }
         self.session?.nextDisplay = display
+        self.session?.movesPill = movingPill
         guard session.nextDisplay == nil else { return } // the switch going on sees to it
         let id = session.recording.id
         Task {
             while let now = self.session, now.recording.id == id, let from = now.display, let next = now.nextDisplay {
-                guard next != from else { break }
+                guard next != from else {
+                    if now.movesPill { movePill(next) }
+                    break
+                }
                 var problem: Error?
                 do { try await screen.move(to: next) } catch { problem = error }
                 // The recording ended meanwhile, or macOS stopped the capture and that's been said.
@@ -434,12 +443,44 @@ struct ScreenOption: Identifiable {
                 }
                 self.session?.display = next
                 DebugLog.shared.write("recording", "Screen of \(id) switched from \(name(of: from)) to \(name(of: next)) \(Int(position(in: now)))s in")
+                if self.session?.nextDisplay == next { show(.switched(name(of: next)), for: .seconds(2)) }
             }
             if self.session?.recording.id == id { self.session?.nextDisplay = nil }
         }
     }
 
-    private func name(of display: Display.ID) -> String { displays.names[display] ?? "display \(display)" }
+    /// Where the pill is, and what takes it to another display. The tests have their own.
+    @ObservationIgnored var pillDisplay: () -> Display.ID? = { IslandPanel.display }
+    @ObservationIgnored var movePill: (Display.ID) -> Void = { IslandPanel.move(to: $0) }
+    /// A recording is starting, with the screen.
+    @ObservationIgnored private var startsScreen = false
+    /// The display the pill was dropped on while the screen recording was starting.
+    @ObservationIgnored private var pillDrop: Display.ID?
+
+    /// The pill's display is the one recorded, while the pill shows. Nil: the one with the call.
+    private var pillsDisplay: Display.ID? { pillHidden || displays.all.count < 2 ? nil : pillDisplay() }
+
+    /// The screen is recorded, or about to be, and goes where the pill goes.
+    var screenFollowsPill: Bool {
+        guard !pillHidden, displays.all.count > 1 else { return false }
+        return session.map { $0.display != nil || $0.addingScreen != nil } ?? startsScreen
+    }
+
+    /// The user dragged the pill to another display and let go of it there. Not for a move of Reprise's own.
+    func pillDropped(on display: Display.ID) {
+        guard screenFollowsPill else { return }
+        DebugLog.shared.write("recording", "Pill dragged to \(name(of: display)): recording that display")
+        if session?.display == nil { pillDrop = display } else { switchScreen(to: display) }
+    }
+
+    /// Once the screen recording has started: the pill may have been dropped elsewhere meanwhile, or
+    /// the display was picked in the menu bar.
+    private func join(pillAndScreen display: Display.ID) {
+        if let pillDrop, pillDrop != display { switchScreen(to: pillDrop) } else { movePill(display) }
+        pillDrop = nil
+    }
+
+    func name(of display: Display.ID) -> String { displays.names[display] ?? "display \(display)" }
 
     /// The call the displays are chosen for.
     var callToShow: MeetingApp? {
@@ -451,34 +492,17 @@ struct ScreenOption: Identifiable {
     /// The name of the display being recorded, when there are others.
     var recordedDisplay: String? { displays.all.count > 1 ? session?.display.map(name) : nil }
 
-    /// The displays to choose from now: for this recording, or for the next ones. None with a single
-    /// display, or once macOS stopped the capture.
+    /// The displays to choose from for this recording. None with a single display, or once macOS
+    /// stopped the capture.
     var screenOptions: [ScreenOption] {
-        guard let session else { return screenSettings }
-        guard displays.all.count > 1, session.screen == nil || session.display != nil else { return [] }
-        return displayOptions { $0.id == session.display } choose: { [self] in session.screen == nil ? addScreen(on: $0.id) : switchScreen(to: $0.id) }
-    }
-
-    /// Where the next recordings get their screen from.
-    var screenSettings: [ScreenOption] {
-        guard displays.all.count > 1 else { return [] }
-        let set = displays.all.first { $0.uuid == chosenDisplay }
-        let choose = { [self] (uuid: String?) in
-            chosenDisplay = uuid
-            if !recordScreen { recordScreen = true }
-        }
-        let automatic = ScreenOption(id: "", title: String(localized: "Automatic"),
-                                     detail: chosenDisplay == nil || set != nil ? String(localized: "The display with the call") : String(localized: "The chosen display isn't connected"),
-                                     isOn: recordScreen && set == nil) { choose(nil) }
-        return [automatic] + displayOptions { [self] in recordScreen && $0 == set } choose: { choose($0.uuid) }
-    }
-
-    private func displayOptions(isOn: (Display) -> Bool, choose: @escaping (Display) -> Void) -> [ScreenOption] {
+        guard let session, displays.all.count > 1, session.screen == nil || session.display != nil else { return [] }
         let names = displays.names
-        let call = callToShow == nil ? nil : displays.call
         return displays.all.map { display in
-            ScreenOption(id: display.uuid, title: names[display.id] ?? display.name, detail: display.id == call ? String(localized: "Shows the call") : nil,
-                         isOn: isOn(display)) { choose(display) }
+            ScreenOption(id: display.id, title: names[display.id] ?? display.name,
+                         detail: display.id == displays.call ? String(localized: "Shows the call") : nil,
+                         isOn: display.id == session.display) { [self] in
+                session.screen == nil ? addScreen(on: display.id) : switchScreen(to: display.id, movingPill: true)
+            }
         }
     }
 
@@ -826,6 +850,7 @@ struct ScreenOption: Identifiable {
 
     func showPill() {
         pillHidden = false
+        if let display = session?.nextDisplay ?? session?.display { movePill(display) } // it may have been picked while the pill was hidden
         if session != nil { show(.recording) }
     }
 
@@ -863,6 +888,7 @@ struct ScreenOption: Identifiable {
         case .prompt(let app): String(localized: "\(app.name): Record this call?")
         case .problem(let message): message
         case .marked(let at): String(localized: "Marked at \(at.clock)")
+        case .switched(let display): String(localized: "Recording \(display)")
         default: nil
         }
         if let spoken {

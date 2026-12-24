@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A borderless, click-through-when-empty panel under the menu bar — home of the
 /// Dynamic Island–style capsule, on the screen with the call. Drag the capsule anywhere; the spot
-/// is remembered.
+/// is remembered. While the screen is recorded, it's the one the capsule is on: dropped on another
+/// display, it takes the recording there.
 ///
 /// Made each time the island shows, and closed once it's hidden: a window that has been on
 /// screen, even ordered out, kept 0.6 MB, and the window server's notifications woke Reprise up
@@ -18,10 +19,15 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
 
     static func start() {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if let shown { place.put(shown) } }
+            MainActor.assumeIsolated {
+                guard let shown else { return }
+                let display = place.display
+                place.put(shown)
+                if place.display != display { drag?.restart(on: place.display) } // Reprise moved it, not the user
+            }
         }
         NotificationCenter.default.addObserver(forName: .resetIslandPosition, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { place.reset(shown) }
+            MainActor.assumeIsolated { place.reset(shown, staying: AppModel.shared.screenFollowsPill) }
         }
         followIsland()
     }
@@ -33,14 +39,14 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
         if AppModel.shared.island == .hidden {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { // after the exit animation
                 guard AppModel.shared.island == .hidden else { return }
+                endDrag()
                 shown?.close()
                 shown = nil
             }
         } else {
             let recording = AppModel.shared.session?.recording.id
             if picksScreen(for: AppModel.shared.island, recording: recording, last: placedFor, isShown: shown != nil) {
-                place.pickScreen()
-                if let shown { place.put(shown) }
+                pickScreen()
             }
             if let recording { placedFor = recording }
             if shown == nil { shown = IslandPanel() }
@@ -50,6 +56,26 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
         withObservationTracking { _ = (AppModel.shared.island, AppModel.shared.session?.recording.id) } onChange: {
             Task { @MainActor in followIsland() }
         }
+    }
+
+    private static func pickScreen() {
+        place.pickScreen()
+        if let shown { place.put(shown) } else { _ = place.origin(for: size) }
+        drag?.restart(on: place.display)
+    }
+
+    /// For a recording about to start: its screen is recorded where the island is then.
+    static func pickScreen(for recording: Recording.ID) {
+        pickScreen()
+        placedFor = recording
+    }
+
+    /// The display the island is on, or was last.
+    static var display: Display.ID? { place.display }
+
+    static func move(to display: Display.ID) {
+        // Not from under the pointer: where it's let go of decides.
+        if drag != nil { drag?.from = display } else { place.move(shown, to: display) }
     }
 
     /// As a prompt comes up or a recording starts, or for a message with no recording going on. In
@@ -81,12 +107,83 @@ final class IslandPanel: NSPanel, NSWindowDelegate {
 
     override var canBecomeKey: Bool { false }
 
-    func windowDidMove(_ notification: Notification) { Self.place.moved(self) }
+    // MARK: Dragging
+
+    private static var drag: PillDrag?
+    private static var dragTimer: Timer?
+
+    /// Only for a drag: a move of Reprise's own, or of macOS as the displays change, doesn't say this.
+    func windowWillMove(_ notification: Notification) {
+        guard Self.drag == nil else { return }
+        Self.drag = PillDrag(from: Self.place.display)
+        // Watches for the release: the window server moves the panel, and may report the last of it only
+        // after the gesture has ended.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in MainActor.assumeIsolated { Self.followDrag() } }
+        RunLoop.main.add(timer, forMode: .common)
+        Self.dragTimer = timer
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        Self.place.moved(self)
+        Self.drag?.moved(to: Self.place.display)
+        Self.showTarget()
+    }
+
+    private static func followDrag() {
+        showTarget()
+        guard drag?.isOver(isPressed: isPressed) == true else { return }
+        let target = drag?.target
+        endDrag()
+        if let target { AppModel.shared.pillDropped(on: target) }
+    }
+
+    /// Shows which display is recorded once the pill is let go of.
+    private static func showTarget() {
+        if isPressed, AppModel.shared.screenFollowsPill, let shown, let display = drag?.target {
+            ScreenOutline.show(on: display, name: AppModel.shared.name(of: display), under: shown)
+        } else {
+            ScreenOutline.hide()
+        }
+    }
+
+    private static var isPressed: Bool { NSEvent.pressedMouseButtons & 1 == 1 }
+
+    private static func endDrag() {
+        dragTimer?.invalidate()
+        (dragTimer, drag) = (nil, nil)
+        ScreenOutline.hide()
+    }
 
     #if DEBUG
     /// Where the island shows, for the snapshot studio to film it from before it does.
     static var frame: CGRect? { place.origin(for: size).map { CGRect(origin: $0, size: size) } }
     #endif
+}
+
+/// A drag of the pill, from one display to another or within one. Only where it ends counts, not the
+/// displays on the way.
+struct PillDrag {
+    /// Where it began, or where Reprise put the pill meanwhile.
+    var from: Display.ID?
+    private var over: Display.ID?
+    private var isSettling = false
+
+    init(from: Display.ID?) { (self.from, over) = (from, from) }
+
+    /// The other display it's over.
+    var target: Display.ID? { over == from ? nil : over }
+
+    mutating func moved(to display: Display.ID?) { (over, isSettling) = (display, false) }
+
+    /// The pill was moved by Reprise: as if the drag began there.
+    mutating func restart(on display: Display.ID?) { self = PillDrag(from: display) }
+
+    /// Asked now and then: the drop is over once the button is up and the pill has stood still since
+    /// the last time.
+    mutating func isOver(isPressed: Bool) -> Bool {
+        defer { isSettling = !isPressed }
+        return !isPressed && isSettling
+    }
 }
 
 extension Notification.Name {
@@ -117,6 +214,12 @@ struct IslandView: View {
                     case .marked(let at):
                         Label("Marked at \(at.clock)", systemImage: "flag.fill")
                             .monospacedDigit()
+                            .font(.callout.weight(.medium))
+                            .padding(.horizontal, 16)
+                            .frame(height: 40)
+                    case .switched(let display):
+                        Label("Recording \(display)", systemImage: "rectangle.inset.filled.badge.record")
+                            .lineLimit(1)
                             .font(.callout.weight(.medium))
                             .padding(.horizontal, 16)
                             .frame(height: 40)
@@ -240,28 +343,8 @@ private struct ScreenToggle: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        Group {
-            if model.screenOptions.isEmpty { toggle } else { menu }
-        }
-        .looksForCallDisplay(model)
-    }
-
-    private var menu: some View {
-        let chosen = model.screenOptions.first(where: \.isOn)
-        return ScreenMenu(model: model, icon: icon, isOn: model.recordScreen) {
-            Divider()
-            Toggle("Don't Record the Screen", isOn: Binding { !model.recordScreen } set: { _ in model.recordScreen = false })
-        }
-        .help(chosen.map { "Recording the screen too: \($0.title)" } ?? "Also record the screen")
-        .accessibilityLabel("Record the screen")
-        .accessibilityValue(chosen?.title ?? String(localized: "Off"))
-    }
-
-    private var icon: String { model.recordScreen ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record" }
-
-    private var toggle: some View {
         Toggle(isOn: $model.recordScreen) {
-            Image(systemName: icon)
+            Image(systemName: model.recordScreen ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record")
         }
         .toggleStyle(.button)
         .buttonStyle(.glass)
@@ -271,48 +354,10 @@ private struct ScreenToggle: View {
     }
 }
 
-/// The displays to choose from, behind a round button.
-private struct ScreenMenu<More: View>: View {
-    let model: AppModel
-    let icon: String
-    var font: Font?
-    /// Filled with color, as a toggle that's on: a menu's button takes no prominent style.
-    var isOn = false
-    @ViewBuilder var more: More
-
-    var body: some View {
-        Menu {
-            ForEach(model.screenOptions) { option in
-                Toggle(option.line, isOn: Binding { option.isOn } set: { _ in option.choose() })
-            }
-            more
-        } label: {
-            Image(systemName: icon).font(font)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .fixedSize()
-        .background(isOn ? Color.accentColor : .clear, in: .circle)
-    }
-}
-
-extension View {
-    /// Finds the display that shows the call as a list of the displays comes up.
-    func looksForCallDisplay(_ model: AppModel) -> some View {
-        onAppear { model.displays.findCall(in: model.callToShow) }
-            .onChange(of: model.callToShow) { model.displays.findCall(in: model.callToShow) }
-    }
-}
-
 /// Compact while you're on the call (two dots + timer); hover to see the buttons.
 private struct RecordingContent: View {
     let model: AppModel
     @State private var expanded = false
-    @State private var hovered = false
-    /// The displays' menu is open: the pointer leaves the pill for it, and the button must stay.
-    @State private var choosing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -323,7 +368,7 @@ private struct RecordingContent: View {
             VoiceDots(levels: model.voices)
             if model.session?.screen != nil {
                 Image(systemName: "rectangle.inset.filled").font(.caption).foregroundStyle(.secondary)
-                    .help(model.recordedDisplay.map { "Recording the screen: \($0)" } ?? "")
+                    .help(model.recordedDisplay.map { "Recording the screen: \($0). Drag the pill to another display to record that one instead." } ?? "")
             }
             Group {
                 if saving { Text("Saving…") } else { ElapsedTime(since: model.session?.recording.startedAt ?? .now) }
@@ -338,15 +383,7 @@ private struct RecordingContent: View {
                     .transition(.opacity)
             }
             // First, away from Stop: it goes once the screen is recorded, and the others move over.
-            // With several displays it stays, to switch between them.
-            if stoppable, !model.screenOptions.isEmpty {
-                ScreenMenu(model: model, icon: model.session?.screen == nil ? "rectangle.dashed.badge.record" : "rectangle.2.swap", font: .caption) {}
-                    .disabled(model.session?.screen == nil && !model.canAddScreen)
-                    .help(model.recordedDisplay.map { "Recording the screen: \($0). Switch to another display" } ?? "Also record the screen")
-                    .accessibilityLabel(model.session?.screen == nil ? "Record the Screen" : "Switch the Display")
-                    .looksForCallDisplay(model)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else if stoppable, let session = model.session, session.screen == nil {
+            if stoppable, let session = model.session, session.screen == nil {
                 Button { model.addScreen() } label: {
                     Image(systemName: "rectangle.dashed.badge.record").font(.caption)
                 }
@@ -383,11 +420,8 @@ private struct RecordingContent: View {
         .frame(height: stoppable ? 40 : 32)
         .contentShape(.capsule)
         .onTapGesture(count: 2, perform: model.hidePill)
-        .onHover { hovered = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in choosing = expanded && !model.screenOptions.isEmpty }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in choosing = false }
-        .onChange(of: hovered || choosing) { _, open in
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3)) { expanded = open }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3)) { expanded = hovering }
         }
         #if DEBUG
         .task {

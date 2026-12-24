@@ -3,8 +3,6 @@ import AppKit
 /// A display the screen can be recorded from.
 nonisolated struct Display: Identifiable, Hashable, Sendable {
     let id: CGDirectDisplayID
-    /// The same once the display is connected again, which `id` may not be.
-    let uuid: String
     let name: String
     /// As the window server has it: y goes down from the main display's top.
     let frame: CGRect
@@ -12,33 +10,14 @@ nonisolated struct Display: Identifiable, Hashable, Sendable {
 
 nonisolated extension Display {
     init(id: CGDirectDisplayID, name: String = "") {
-        let uuid = CGDisplayCreateUUIDFromDisplayID(id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
-        self.init(id: id, uuid: uuid ?? "\(id)", name: name, frame: CGDisplayBounds(id))
+        self.init(id: id, name: name, frame: CGDisplayBounds(id))
     }
 
-    enum Choice: Equatable {
-        /// The setting: a display's UUID, or nil for the one that shows the call. That one too while
-        /// the display set isn't connected.
-        case setting(String?)
-        /// Picked for the recording going on: this one or none, never a screen that wasn't meant.
-        case only(ID)
-    }
-
-    struct Pick: Equatable {
-        let id: ID
-        let automatic: Bool
-    }
-
-    /// The display to record. `call`: the one that shows the call, if there is one.
-    static func pick(_ choice: Choice, call: ID?, main: ID, among displays: [Display]) -> Pick? {
-        switch choice {
-        case .only(let id):
-            return displays.contains { $0.id == id } ? Pick(id: id, automatic: false) : nil
-        case .setting(let uuid):
-            if let uuid, let set = displays.first(where: { $0.uuid == uuid }) { return Pick(id: set.id, automatic: false) }
-            let id = [call, main].compactMap(\.self).first { id in displays.contains { $0.id == id } } ?? displays.first?.id
-            return id.map { Pick(id: $0, automatic: true) }
-        }
+    /// The display to record: the one asked for or none, never a screen that wasn't meant. Without one,
+    /// `call`, the one that shows the call, or else the main one.
+    static func pick(_ asked: ID?, call: ID?, main: ID, among displays: [Display]) -> ID? {
+        if let asked { return displays.contains { $0.id == asked } ? asked : nil }
+        return [call, main].compactMap(\.self).first { id in displays.contains { $0.id == id } } ?? displays.first?.id
     }
 
     /// The display under the window of the call's tab, or under the call app's largest window.

@@ -115,17 +115,6 @@ private struct GeneralSettings: View {
                     Text("A call gets the title of the event going on when it starts.")
                 }
                 Toggle("Record the screen by default", isOn: $model.recordScreen)
-                let displays = model.screenSettings
-                if model.recordScreen, !displays.isEmpty {
-                    Picker("Display to record", selection: Binding {
-                        displays.first(where: \.isOn)?.id ?? ""
-                    } set: { id in
-                        displays.first { $0.id == id }?.choose()
-                    }) {
-                        ForEach(displays) { Text($0.line).tag($0.id) }
-                    }
-                    .looksForCallDisplay(model)
-                }
                 Toggle("Show the floating pill while recording", isOn: $showPill)
             }
             Section {

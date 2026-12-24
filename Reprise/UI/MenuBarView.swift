@@ -21,15 +21,9 @@ struct MenuBarView: View {
             RecordRow(model: model)
             // While recording, this recording's: switched on, it stays on until the recording ends.
             let displays = model.screenOptions
-            if model.session != nil, !displays.isEmpty {
-                ScreenRow(model: model)
-            } else {
-                screenToggle
-            }
-            if model.session != nil || model.recordScreen {
-                ForEach(displays) { DisplayRow(option: $0) }
-                    .disabled(model.session?.addingScreen != nil)
-            }
+            if displays.isEmpty { screenToggle } else { ScreenRow(model: model) }
+            ForEach(displays) { DisplayRow(option: $0) }
+                .disabled(model.session?.addingScreen != nil)
             if model.session != nil {
                 Button(action: model.mark) {
                     HStack(spacing: 10) {
@@ -72,7 +66,9 @@ struct MenuBarView: View {
         .padding(5)
         .frame(width: 300)
         .onAppear { now = .now }
-        .looksForCallDisplay(model)
+        // Finds the display that shows the call as the list of the displays comes up.
+        .onAppear { model.displays.findCall(in: model.callToShow) }
+        .onChange(of: model.callToShow) { model.displays.findCall(in: model.callToShow) }
     }
 
     private var screenToggle: some View {

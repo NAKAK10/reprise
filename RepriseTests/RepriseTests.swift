@@ -612,29 +612,23 @@ nonisolated struct DisplayTests {
     static let two = [display(1, "Built-in", x: 0), display(2, "LG", x: -1920)]
 
     static func display(_ id: CGDirectDisplayID, _ name: String, x: CGFloat, y: CGFloat = 0) -> Display {
-        Display(id: id, uuid: "uuid-\(id)", name: name, frame: CGRect(x: x, y: y, width: 1920, height: 1080))
+        Display(id: id, name: name, frame: CGRect(x: x, y: y, width: 1920, height: 1080))
     }
 
     @Test func automaticIsTheCallsDisplayThenTheMain() {
-        #expect(Display.pick(.setting(nil), call: 2, main: 1, among: Self.two) == .init(id: 2, automatic: true))
-        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: Self.two) == .init(id: 1, automatic: true))
-        #expect(Display.pick(.setting(nil), call: 9, main: 9, among: Self.two) == .init(id: 1, automatic: true))
-        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: []) == nil)
+        #expect(Display.pick(nil, call: 2, main: 1, among: Self.two) == 2)
+        #expect(Display.pick(nil, call: nil, main: 1, among: Self.two) == 1)
+        #expect(Display.pick(nil, call: 9, main: 9, among: Self.two) == 1)
+        #expect(Display.pick(nil, call: nil, main: 1, among: []) == nil)
     }
 
-    @Test func theSetDisplayWinsWhileConnected() {
-        #expect(Display.pick(.setting("uuid-2"), call: 1, main: 1, among: Self.two) == .init(id: 2, automatic: false))
-        #expect(Display.pick(.setting("uuid-2"), call: nil, main: 1, among: [Self.two[0]]) == .init(id: 1, automatic: true))
-        #expect(Display.pick(.setting("uuid-9"), call: 2, main: 1, among: Self.two) == .init(id: 2, automatic: true))
-    }
-
-    @Test func theDisplayPickedMidCallHasNoStandIn() {
-        #expect(Display.pick(.only(2), call: 1, main: 1, among: Self.two) == .init(id: 2, automatic: false))
-        #expect(Display.pick(.only(2), call: 1, main: 1, among: [Self.two[0]]) == nil)
+    @Test func theDisplayAskedForHasNoStandIn() {
+        #expect(Display.pick(2, call: 1, main: 1, among: Self.two) == 2)
+        #expect(Display.pick(2, call: 1, main: 1, among: [Self.two[0]]) == nil)
     }
 
     @Test func aSingleDisplayIsRecorded() {
-        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: [Self.two[0]]) == .init(id: 1, automatic: true))
+        #expect(Display.pick(nil, call: nil, main: 1, among: [Self.two[0]]) == 1)
         #expect(Display.names(of: [Self.two[0]]) == [1: "Built-in"])
     }
 
@@ -703,6 +697,62 @@ struct PanelSpotTests {
         #expect(PanelSpot.corner.origin(saved: nil, size: Self.size, on: Self.left, among: both) == CGPoint(x: -512, y: 738))
     }
 
+    /// Taken to a screen, or kept on it, the pill isn't put at a spot that only reaches into that screen.
+    @Test func aSpotAcrossTheEdgeIsOnOneScreen() {
+        let both = [Self.main, Self.left], saved = CGPoint(x: -240, y: 300) // its middle 10 points into the main one
+        #expect(PanelSpot.top.origin(saved: saved, size: Self.size, on: Self.main, among: both, staying: true) == saved)
+        #expect(PanelSpot.top.origin(saved: saved, size: Self.size, on: Self.left, among: both, staying: true) == CGPoint(x: -1210, y: 750))
+        #expect(PanelSpot.top.origin(saved: saved, size: Self.size, on: Self.left, among: both) == saved)
+    }
+
+    /// The pill's screen is the one under the middle of its capsule, not of the clear panel around it.
+    @Test func theCapsuleDecidesTheScreen() {
+        let both = [Self.main, Self.left]
+        /// A panel with its capsule's middle there.
+        let screen = { (x: CGFloat, y: CGFloat, among: [PanelSpot.Screen]) in
+            PanelSpot.top.screen(of: CGRect(x: x - 250, y: y + 24 - 100, width: 500, height: 100), among: among)?.id
+        }
+        #expect(screen(960, 500, both) == 1)
+        #expect(screen(-960, -150, both) == 2) // below the main one's bottom
+        #expect(screen(0, 500, both) == 1 && screen(-1, 500, both) == 2) // the edge, with most of the panel or half of it past it
+        #expect(screen(100, 5, both) == 1) // most of the panel is below the screen
+        #expect(screen(-10, 1000, both) == 1 && screen(-900, 1000, both) == 2) // over no screen: the nearest
+        #expect(screen(-960, 500, [Self.main]) == 1)
+        #expect(screen(0, 0, []) == nil)
+    }
+
+    /// Only the display the drag ends on counts, and only if it's another one.
+    @Test func aDragCountsWhereItEnds() {
+        var drag = PillDrag(from: 1)
+        let isOver = { (pressed: Bool) in drag.isOver(isPressed: pressed) }
+        drag.moved(to: 1)
+        #expect(drag.target == nil) // within the screen
+        drag.moved(to: 2)
+        #expect(drag.target == 2)
+        #expect(!isOver(true))
+        drag.moved(to: 1)
+        #expect(!isOver(false))
+        drag.moved(to: 3) // the last of a quick flick, reported after the release
+        #expect(!isOver(false))
+        #expect(isOver(false) && drag.target == 3)
+
+        drag = PillDrag(from: 1)
+        drag.moved(to: 2)
+        drag.moved(to: 1)
+        #expect(drag.target == nil) // there and back
+    }
+
+    /// The display under the pill is disconnected during a drag: Reprise puts it on another one, which
+    /// isn't the user's choice until they drag it on.
+    @Test func reprisesOwnMoveIsNoDrop() {
+        var drag = PillDrag(from: 1)
+        drag.moved(to: 2)
+        drag.restart(on: 3)
+        #expect(drag.target == nil)
+        drag.moved(to: 1)
+        #expect(drag.target == 1)
+    }
+
     @Test func theIslandKeepsItsScreenDuringARecording() {
         let prompt = IslandState.prompt(MeetingApp.known[0])
         #expect(IslandPanel.picksScreen(for: prompt, recording: nil, last: "a", isShown: true))
@@ -725,12 +775,12 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     var starts: Int { counts.withLock { $0.starts } }
     var stops: Int { counts.withLock { $0.stops } }
 
-    override func start(url: URL, showing app: MeetingApp?, on choice: Display.Choice) async throws -> Display.Pick {
+    override func start(url: URL, showing app: MeetingApp?, on asked: Display.ID?) async throws -> Display.ID {
         counts.withLock { $0.starts += 1 }
         try Data([1]).write(to: url)
         begin.finish()
         for try await _ in finished {}
-        return try #require(Display.pick(choice, call: nil, main: 1, among: DisplayTests.two))
+        return try #require(Display.pick(asked, call: nil, main: 1, among: DisplayTests.two))
     }
 
     private let switches = Mutex((asked: [Display.ID](), waiting: [CheckedContinuation<Void, Error>]()))
@@ -1302,7 +1352,6 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     @Test func switchesTheDisplay() async throws {
         let (model, screen, recording) = try recordingWithAScreenToAdd()
         defer { restore(model) }
-        let setting = model.chosenDisplay
         model.displays.all.append(DisplayTests.display(3, "Beamer", x: 1920))
         #expect(model.screenOptions.count == 3 && !model.screenOptions.contains(where: \.isOn))
         model.screenOptions[1].choose()
@@ -1322,7 +1371,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         screen.finishMove()
         while model.session?.nextDisplay != nil { await Task.yield() }
         #expect(screen.moves == [1, 3] && model.session?.display == 3 && model.session?.screen === screen)
-        #expect(screen.starts == 1 && screen.stops == 0 && model.chosenDisplay == setting)
+        #expect(screen.starts == 1 && screen.stops == 0)
 
         await model.stopRecording()
         try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
@@ -1353,7 +1402,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     @Test(arguments: [false, true]) func recordingEndsWhileTheDisplaySwitches(fails: Bool) async throws {
         let (model, screen, recording) = try await recordingOnTheFirstDisplay()
         defer { restore(model) }
-        model.switchScreen(to: 2)
+        drop(on: 2, model)
         await screen.hasMoves(1)
         await model.stopRecording()
         #expect(screen.stops == 1)
@@ -1371,6 +1420,133 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
 
         await model.stopRecording()
         try FileManager.default.removeItem(at: #require(model.store.current(next.id)).folder)
+    }
+
+    /// The screen added from the pill is the one it's on, and goes where the pill is dropped: the last
+    /// place, however fast.
+    @Test func theScreenFollowsThePill() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { restore(model) }
+        model.displays.all.append(DisplayTests.display(3, "Beamer", x: 1920))
+        drop(on: 2, model) // no screen recording yet: only the pill moves
+        #expect(!model.screenFollowsPill && screen.starts == 0)
+        model.addScreen()
+        #expect(model.screenFollowsPill)
+        screen.finishStart()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        #expect(model.session?.display == 2 && screen.moves.isEmpty)
+
+        drop(on: 1, model)
+        await screen.hasMoves(1)
+        drop(on: 3, model)
+        drop(on: 2, model)
+        drop(on: 3, model)
+        screen.finishMove()
+        await screen.hasMoves(2)
+        #expect(model.island == .recording) // said once, about the last one
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(screen.moves == [1, 3] && model.session?.display == 3 && pill.moves.isEmpty)
+        #expect(model.island == .switched("Beamer"))
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// Dropped on another display while the screen recording starts: it goes there once it has started.
+    @Test func thePillDroppedAsTheScreenStartsIsFollowed() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { restore(model) }
+        model.addScreen()
+        await screen.isStarting()
+        drop(on: 2, model)
+        #expect(screen.moves.isEmpty)
+        screen.finishStart()
+        await screen.hasMoves(1)
+        #expect(screen.moves == [2] && model.session?.display == 1)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 2 && pill.moves.isEmpty)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// The pill can't take the recording along: it stays where the user put it.
+    @Test func failedSwitchLeavesThePill() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        drop(on: 2, model)
+        await screen.hasMoves(1)
+        screen.finishMove(throwing: CocoaError(.featureUnsupported))
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 1 && pill.display == 2 && pill.moves.isEmpty)
+        if case .problem = model.island {} else { Issue.record("The failure isn't shown") }
+        // Chosen in the menu bar, the display already recorded gets the pill back.
+        try #require(model.screenOptions.first).choose()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(screen.moves == [2] && pill.moves == [1])
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// The display chosen in the menu bar gets the pill too, once it's recorded. A drop meanwhile wins.
+    @Test func theMenuTakesThePillAlong() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        model.screenOptions[1].choose()
+        await screen.hasMoves(1)
+        #expect(pill.moves.isEmpty)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 2 && pill.moves == [2])
+
+        model.displays.all.append(DisplayTests.display(3, "Beamer", x: 1920))
+        model.screenOptions[0].choose()
+        await screen.hasMoves(2)
+        drop(on: 3, model)
+        screen.finishMove()
+        await screen.hasMoves(3)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 3 && pill.display == 3 && pill.moves == [2])
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// A hidden pill decides nothing: the display with the call, or the one chosen in the menu bar. It
+    /// comes back on that one.
+    @Test func aHiddenPillDecidesNothing() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { restore(model) }
+        pill.display = 2
+        model.hidePill()
+        model.addScreen()
+        screen.finishStart()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        #expect(model.session?.display == 1 && !model.screenFollowsPill) // the test's screen has the call on the main one
+        model.pillDropped(on: 2)
+        #expect(model.session?.nextDisplay == nil && screen.moves.isEmpty)
+        model.screenOptions[1].choose()
+        await screen.hasMoves(1)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        model.showPill()
+        #expect(model.session?.display == 2 && pill.display == 2 && model.screenFollowsPill)
+
+        // Hidden and shown again while it switches: the pill shows where it's going.
+        drop(on: 1, model)
+        await screen.hasMoves(2)
+        model.hidePill()
+        model.showPill()
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 1 && pill.display == 1)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
     }
 
     /// The display recorded is disconnected: the sound goes on, and there's no display to choose anymore.
@@ -1393,15 +1569,37 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         let (model, _, recording) = try recordingWithAScreenToAdd()
         defer { restore(model) }
         model.displays.all.removeLast()
-        #expect(model.screenOptions.isEmpty && model.screenSettings.isEmpty && model.canAddScreen)
+        #expect(model.screenOptions.isEmpty && !model.screenFollowsPill && model.canAddScreen)
         await model.stopRecording()
         #expect(model.screenOptions.isEmpty)
         try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
     }
 
+    /// Stands in for the pill: where it is, and where the model took it.
+    private final class Pill {
+        var display: Display.ID = 1
+        var moves: [Display.ID] = []
+
+        func move(to display: Display.ID) {
+            guard display != self.display else { return }
+            self.display = display
+            moves.append(display)
+        }
+    }
+
+    private let pill = Pill()
+
+    /// As the user drags the pill to a display and lets go of it there.
+    private func drop(on display: Display.ID, _ model: AppModel) {
+        pill.display = display
+        model.pillDropped(on: display)
+    }
+
     private func restore(_ model: AppModel) {
         model.newScreenRecorder = { ScreenRecorder() }
         model.displays.all = Displays().all
+        model.pillDisplay = { IslandPanel.display }
+        model.movePill = { IslandPanel.move(to: $0) }
     }
 
     private func recordingOnTheFirstDisplay() async throws -> (AppModel, SlowScreen, Recording) {
@@ -1420,6 +1618,12 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         try twoSeconds(into: recording.partialAudioURL)
         model.newScreenRecorder = { screen }
         model.displays.all = DisplayTests.two
+        model.showPill()
+        let pill = pill
+        pill.display = 1
+        pill.moves = []
+        model.pillDisplay = { pill.display }
+        model.movePill = { pill.move(to: $0) }
         model.debugRecord(recording)
         return (model, screen, recording)
     }

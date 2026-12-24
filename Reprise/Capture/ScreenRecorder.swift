@@ -25,16 +25,16 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     class var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
 
-    /// Records the display chosen. Automatic is the one that shows the call, otherwise the one with
-    /// the menu bar.
-    func start(url: URL, showing app: MeetingApp?, on choice: Display.Choice) async throws -> Display.Pick {
+    /// Records the display asked for. Without one, it's the one that shows the call, otherwise the one
+    /// with the menu bar. Returns the one it is.
+    func start(url: URL, showing app: MeetingApp?, on asked: Display.ID?) async throws -> Display.ID {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let displays = content.displays.map { Display(id: $0.displayID) }
         let windows = app.map { app in content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == app.id } } ?? []
         let tabTitle = await MainActor.run { app?.isBrowser == true ? app?.page : nil }
         let call = Display.showingCall(in: windows.map { ($0.title, $0.frame) }, tabTitle: tabTitle, among: displays)
-        guard let pick = Display.pick(choice, call: call, main: CGMainDisplayID(), among: displays),
-              let filter = Self.filter(for: pick.id, in: content) else {
+        guard let display = Display.pick(asked, call: call, main: CGMainDisplayID(), among: displays),
+              let filter = Self.filter(for: display, in: content) else {
             throw Failure("The display isn't connected.")
         }
 
@@ -74,7 +74,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
-        return pick
+        return display
     }
 
     /// Everything on the display but Reprise's own windows.
