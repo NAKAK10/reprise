@@ -4,6 +4,46 @@
     "%@" : {
       "shouldTranslate" : false
     },
+    "%@ (Bottom)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (снизу)"
+          }
+        }
+      }
+    },
+    "%@ (Left)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (слева)"
+          }
+        }
+      }
+    },
+    "%@ (Right)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (справа)"
+          }
+        }
+      }
+    },
+    "%@ (Top)" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (сверху)"
+          }
+        }
+      }
+    },
     "%@ call" : {
       "localizations" : {
         "ru" : {
@@ -453,6 +493,16 @@
         }
       }
     },
+    "Choose a display to start" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите дисплей, чтобы начать"
+          }
+        }
+      }
+    },
     "Click to rename" : {
       "localizations" : {
         "ru" : {
@@ -609,6 +659,16 @@
         }
       }
     },
+    "Couldn't switch the display. Still recording %@." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось переключить дисплей. По-прежнему записывается %@."
+          }
+        }
+      }
+    },
     "Couldn't trim the call: %@" : {
       "localizations" : {
         "ru" : {
@@ -669,12 +729,32 @@
         }
       }
     },
+    "Display to record" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Какой дисплей записывать"
+          }
+        }
+      }
+    },
     "Don't Record" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Не записывать"
+          }
+        }
+      }
+    },
+    "Don't Record the Screen" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не записывать экран"
           }
         }
       }
@@ -1751,12 +1831,52 @@
         }
       }
     },
+    "Recording %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записывается %@"
+          }
+        }
+      }
+    },
     "Recording the screen too" : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Экран тоже записывается"
+          }
+        }
+      }
+    },
+    "Recording the screen too: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экран тоже записывается: %@"
+          }
+        }
+      }
+    },
+    "Recording the screen: %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записывается экран: %@"
+          }
+        }
+      }
+    },
+    "Recording the screen: %@. Switch to another display" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Записывается экран: %@. Переключить на другой дисплей"
           }
         }
       }
@@ -2287,6 +2407,16 @@
         }
       }
     },
+    "Shows the call" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На нём звонок"
+          }
+        }
+      }
+    },
     "Site" : {
       "localizations" : {
         "ru" : {
@@ -2367,6 +2497,16 @@
         }
       }
     },
+    "Starting…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускается…"
+          }
+        }
+      }
+    },
     "Stop Recording" : {
       "localizations" : {
         "ru" : {
@@ -2393,6 +2533,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Останавливает запись и сохраняет её."
+          }
+        }
+      }
+    },
+    "Switch the Display" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключить дисплей"
           }
         }
       }
@@ -2427,12 +2577,42 @@
         }
       }
     },
+    "The chosen display isn't connected" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбранный дисплей не подключён"
+          }
+        }
+      }
+    },
     "The disk is full. Reprise keeps the call's sound until there's space." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Диск заполнен. Reprise держит звук звонка, пока не освободится место."
+          }
+        }
+      }
+    },
+    "The display isn't connected." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дисплей не подключён."
+          }
+        }
+      }
+    },
+    "The display with the call" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дисплей со звонком"
           }
         }
       }

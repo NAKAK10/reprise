@@ -18,6 +18,18 @@ enum IslandState: Equatable {
     case marked(TimeInterval)
 }
 
+/// A display to choose, or Automatic, in the island's menus, the menu bar and Settings.
+struct ScreenOption: Identifiable {
+    let id: String
+    let title: String
+    var detail: String?
+    let isOn: Bool
+    let choose: () -> Void
+
+    /// On one line, for a menu.
+    var line: String { detail.map { "\(title) · \($0)" } ?? title }
+}
+
 /// The app's brain: listens for calls, runs recordings, owns the library.
 @Observable final class AppModel {
     static let shared = AppModel()
@@ -57,10 +69,21 @@ enum IslandState: Equatable {
         }
     }
 
+    let displays = Displays()
+    /// The UUID of the display to record, nil for the one that shows the call. Kept while that display
+    /// isn't connected, for when it is again.
+    var chosenDisplay = UserDefaults.standard.string(forKey: "recordedDisplay") {
+        didSet { UserDefaults.standard.set(chosenDisplay, forKey: "recordedDisplay") }
+    }
+
     struct Session {
         var recording: Recording
         let audio: AudioRecorder
         var screen: ScreenRecorder?
+        /// The display being recorded: none once macOS stopped the capture.
+        var display: Display.ID?
+        /// The display asked for last, while the recording switches to it.
+        var nextDisplay: Display.ID?
         /// The screen recording asked for mid-call, while it starts.
         var addingScreen: Task<Void, Never>?
     }
@@ -287,14 +310,15 @@ enum IslandState: Equatable {
 
             // Keep the audio going without the screen; a call is more important than its picture.
             var screen: ScreenRecorder?
+            var display: Display.ID?
             var screenProblem: String?
             if recordScreen {
                 do {
-                    screen = try await startScreen(of: recording)
+                    (screen, display) = try await startScreen(of: recording, on: .setting(chosenDisplay))
                     recording.hasVideo = true
                 } catch { screenProblem = error.localizedDescription }
             }
-            session = Session(recording: recording, audio: audio, screen: screen)
+            session = Session(recording: recording, audio: audio, screen: screen, display: display)
             log.notice("Recording started: \(recording.id, privacy: .public), screen: \(screen != nil)")
             DebugLog.shared.write("recording", "Recording started: \(recording.id), screen: \(screen != nil)")
             if recording.hasVideo { store.save(recording) }
@@ -314,7 +338,7 @@ enum IslandState: Equatable {
     }
 
     /// Starts recording the screen into the call's folder. What it throws says why there's no picture.
-    private func startScreen(of recording: Recording, midCall: Bool = false) async throws -> ScreenRecorder {
+    private func startScreen(of recording: Recording, on choice: Display.Choice, midCall: Bool = false) async throws -> (ScreenRecorder, Display.ID) {
         let recorder = newScreenRecorder()
         guard type(of: recorder).hasPermission else {
             UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
@@ -327,14 +351,18 @@ enum IslandState: Equatable {
             Task { @MainActor in
                 log.error("The screen recording stopped: \(message, privacy: .public)")
                 DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
+                if self?.session?.recording.id == recording.id { self?.session?.display = nil }
                 self?.show(.problem(String(localized: "Recording without the screen: \(message)")), for: .seconds(8))
             }
         }
-        do { try await recorder.start(url: recording.videoURL, showing: recording.app) } catch {
+        do {
+            let pick = try await recorder.start(url: recording.videoURL, showing: recording.app, on: choice)
+            DebugLog.shared.write("recording", "Screen of \(recording.id): \(name(of: pick.id)), \(pick.automatic ? "automatic" : "chosen")")
+            return (recorder, pick.id)
+        } catch {
             try? FileManager.default.removeItem(at: recording.videoURL) // what the failed start left
             throw Failure("Recording without the screen: \(error.localizedDescription)")
         }
-        return recorder
     }
 
     /// The tests' own don't record the screen.
@@ -344,14 +372,15 @@ enum IslandState: Equatable {
     var canAddScreen: Bool { session.map { $0.screen == nil && $0.addingScreen == nil } ?? false }
 
     /// Records the screen too, from now until the recording ends. Only this recording's: the setting
-    /// for the next ones stays as it is.
-    func addScreen() {
+    /// for the next ones stays as it is. `chosen`: the display to record, otherwise the setting's.
+    func addScreen(on chosen: Display.ID? = nil) {
         guard canAddScreen, let session else { return } // a double-click must not start two recorders
         let recording = session.recording
         self.session?.addingScreen = Task {
             var screen: ScreenRecorder?
+            var display: Display.ID?
             var problem = ""
-            do { screen = try await startScreen(of: recording, midCall: true) } catch { problem = error.localizedDescription }
+            do { (screen, display) = try await startScreen(of: recording, on: chosen.map { .only($0) } ?? .setting(chosenDisplay), midCall: true) } catch { problem = error.localizedDescription }
             // The recording ended meanwhile: its save waits for this, and gets no movie of an instant.
             guard self.session?.recording.id == recording.id else {
                 if let screen {
@@ -369,12 +398,87 @@ enum IslandState: Equatable {
                 return show(.problem(problem), for: .seconds(8))
             }
             self.session?.screen = screen
+            self.session?.display = display
             self.session?.recording.hasVideo = true
             store.save(self.session!.recording)
             log.notice("Screen recording added \(at)s in")
             DebugLog.shared.write("recording", "Screen recording added to \(recording.id) \(at)s in")
             try? await Task.sleep(for: .seconds(1)) // as the watch's first look
             saveMovieStart(of: recording.id)
+        }
+    }
+
+    /// Goes on with another display in the same movie. Picked again while it switches, the last one
+    /// picked wins. The stop doesn't wait for this: what comes after it changes nothing.
+    func switchScreen(to display: Display.ID) {
+        guard let session, let screen = session.screen, session.display != nil else { return }
+        self.session?.nextDisplay = display
+        guard session.nextDisplay == nil else { return } // the switch going on sees to it
+        let id = session.recording.id
+        Task {
+            while let now = self.session, now.recording.id == id, let from = now.display, let next = now.nextDisplay {
+                guard next != from else { break }
+                var problem: Error?
+                do { try await screen.move(to: next) } catch { problem = error }
+                // The recording ended meanwhile, or macOS stopped the capture and that's been said.
+                guard self.session?.recording.id == id, self.session?.display != nil else {
+                    DebugLog.shared.write("recording", "Screen of \(id) not switched to \(name(of: next)): it ended meanwhile")
+                    break
+                }
+                if let problem {
+                    log.error("The screen recording didn't switch: \(problem.localizedDescription, privacy: .public)")
+                    DebugLog.shared.write("recording", "Screen of \(id) not switched from \(name(of: from)) to \(name(of: next)): \(problem.localizedDescription)")
+                    guard self.session?.nextDisplay == next else { continue } // another one was picked since
+                    show(.problem(String(localized: "Couldn't switch the display. Still recording \(name(of: from)).")), for: .seconds(8))
+                    break
+                }
+                self.session?.display = next
+                DebugLog.shared.write("recording", "Screen of \(id) switched from \(name(of: from)) to \(name(of: next)) \(Int(position(in: now)))s in")
+            }
+            if self.session?.recording.id == id { self.session?.nextDisplay = nil }
+        }
+    }
+
+    private func name(of display: Display.ID) -> String { displays.names[display] ?? "display \(display)" }
+
+    /// The call the displays are chosen for.
+    var callToShow: MeetingApp? {
+        if let session { return session.recording.app }
+        if case .prompt(let app) = island { return app }
+        return detector.active.first
+    }
+
+    /// The name of the display being recorded, when there are others.
+    var recordedDisplay: String? { displays.all.count > 1 ? session?.display.map(name) : nil }
+
+    /// The displays to choose from now: for this recording, or for the next ones. None with a single
+    /// display, or once macOS stopped the capture.
+    var screenOptions: [ScreenOption] {
+        guard let session else { return screenSettings }
+        guard displays.all.count > 1, session.screen == nil || session.display != nil else { return [] }
+        return displayOptions { $0.id == session.display } choose: { [self] in session.screen == nil ? addScreen(on: $0.id) : switchScreen(to: $0.id) }
+    }
+
+    /// Where the next recordings get their screen from.
+    var screenSettings: [ScreenOption] {
+        guard displays.all.count > 1 else { return [] }
+        let set = displays.all.first { $0.uuid == chosenDisplay }
+        let choose = { [self] (uuid: String?) in
+            chosenDisplay = uuid
+            if !recordScreen { recordScreen = true }
+        }
+        let automatic = ScreenOption(id: "", title: String(localized: "Automatic"),
+                                     detail: chosenDisplay == nil || set != nil ? String(localized: "The display with the call") : String(localized: "The chosen display isn't connected"),
+                                     isOn: recordScreen && set == nil) { choose(nil) }
+        return [automatic] + displayOptions { [self] in recordScreen && $0 == set } choose: { choose($0.uuid) }
+    }
+
+    private func displayOptions(isOn: (Display) -> Bool, choose: @escaping (Display) -> Void) -> [ScreenOption] {
+        let names = displays.names
+        let call = callToShow == nil ? nil : displays.call
+        return displays.all.map { display in
+            ScreenOption(id: display.uuid, title: names[display.id] ?? display.name, detail: display.id == call ? String(localized: "Shows the call") : nil,
+                         isOn: isOn(display)) { choose(display) }
         }
     }
 

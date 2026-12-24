@@ -608,6 +608,55 @@ private actor HeldReads {
     }
 }
 
+nonisolated struct DisplayTests {
+    static let two = [display(1, "Built-in", x: 0), display(2, "LG", x: -1920)]
+
+    static func display(_ id: CGDirectDisplayID, _ name: String, x: CGFloat, y: CGFloat = 0) -> Display {
+        Display(id: id, uuid: "uuid-\(id)", name: name, frame: CGRect(x: x, y: y, width: 1920, height: 1080))
+    }
+
+    @Test func automaticIsTheCallsDisplayThenTheMain() {
+        #expect(Display.pick(.setting(nil), call: 2, main: 1, among: Self.two) == .init(id: 2, automatic: true))
+        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: Self.two) == .init(id: 1, automatic: true))
+        #expect(Display.pick(.setting(nil), call: 9, main: 9, among: Self.two) == .init(id: 1, automatic: true))
+        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: []) == nil)
+    }
+
+    @Test func theSetDisplayWinsWhileConnected() {
+        #expect(Display.pick(.setting("uuid-2"), call: 1, main: 1, among: Self.two) == .init(id: 2, automatic: false))
+        #expect(Display.pick(.setting("uuid-2"), call: nil, main: 1, among: [Self.two[0]]) == .init(id: 1, automatic: true))
+        #expect(Display.pick(.setting("uuid-9"), call: 2, main: 1, among: Self.two) == .init(id: 2, automatic: true))
+    }
+
+    @Test func theDisplayPickedMidCallHasNoStandIn() {
+        #expect(Display.pick(.only(2), call: 1, main: 1, among: Self.two) == .init(id: 2, automatic: false))
+        #expect(Display.pick(.only(2), call: 1, main: 1, among: [Self.two[0]]) == nil)
+    }
+
+    @Test func aSingleDisplayIsRecorded() {
+        #expect(Display.pick(.setting(nil), call: nil, main: 1, among: [Self.two[0]]) == .init(id: 1, automatic: true))
+        #expect(Display.names(of: [Self.two[0]]) == [1: "Built-in"])
+    }
+
+    @Test func findsTheCallsDisplay() {
+        let big = (title: "Docs" as String?, frame: CGRect(x: 0, y: 0, width: 1900, height: 1000))
+        let call = (title: "Meet – Sync - Chrome" as String?, frame: CGRect(x: -900, y: 0, width: 1000, height: 500)) // mostly on the left one
+        #expect(Display.showingCall(in: [big, call], tabTitle: "Meet – Sync", among: Self.two) == 2)
+        #expect(Display.showingCall(in: [big, call], tabTitle: nil, among: Self.two) == 1)
+        #expect(Display.showingCall(in: [], tabTitle: nil, among: Self.two) == nil)
+    }
+
+    @Test func sameNamesAreToldApart() {
+        let left = String(localized: "\("LG") (Left)"), right = String(localized: "\("LG") (Right)")
+        let top = String(localized: "\("LG") (Top)"), bottom = String(localized: "\("LG") (Bottom)")
+        #expect(Display.names(of: [Self.display(1, "LG", x: 1920), Self.display(2, "LG", x: 0), Self.display(3, "Built-in", x: 5000)])
+            == [1: right, 2: left, 3: "Built-in"])
+        #expect(Display.names(of: [Self.display(1, "LG", x: 0), Self.display(2, "LG", x: 300, y: -1080)]) == [1: bottom, 2: top])
+        #expect(Display.names(of: [Self.display(1, "LG", x: 1920), Self.display(2, "LG", x: 0), Self.display(3, "LG", x: 3840)])
+            == [1: "LG (2)", 2: "LG (1)", 3: "LG (3)"])
+    }
+}
+
 /// Records no screen: its start leaves a file, and lasts until the test ends it.
 nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable {
     override class var hasPermission: Bool { true }
@@ -618,11 +667,29 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     var starts: Int { counts.withLock { $0.starts } }
     var stops: Int { counts.withLock { $0.stops } }
 
-    override func start(url: URL, showing app: MeetingApp?) async throws {
+    override func start(url: URL, showing app: MeetingApp?, on choice: Display.Choice) async throws -> Display.Pick {
         counts.withLock { $0.starts += 1 }
         try Data([1]).write(to: url)
         begin.finish()
         for try await _ in finished {}
+        return try #require(Display.pick(choice, call: nil, main: 1, among: DisplayTests.two))
+    }
+
+    private let switches = Mutex((asked: [Display.ID](), waiting: [CheckedContinuation<Void, Error>]()))
+    /// The displays asked for, in order.
+    var moves: [Display.ID] { switches.withLock { $0.asked } }
+
+    /// Lasts until the test ends it.
+    override func move(to display: Display.ID) async throws {
+        try await withCheckedThrowingContinuation { done in
+            switches.withLock { $0.asked.append(display); $0.waiting.append(done) }
+        }
+    }
+
+    func hasMoves(_ count: Int) async { while moves.count < count { await Task.yield() } }
+    func finishMove(throwing error: Error? = nil) {
+        let done = switches.withLock { $0.waiting.removeFirst() }
+        if let error { done.resume(throwing: error) } else { done.resume() }
     }
 
     override func stop() async { counts.withLock { $0.stops += 1 } }
@@ -1106,7 +1173,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     /// The screen added mid-call: once, however often it's asked for, and only to this recording.
     @Test func screenIsAddedOnce() async throws {
         let (model, screen, recording) = try recordingWithAScreenToAdd()
-        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        defer { restore(model) }
         let setting = model.recordScreen
         #expect(model.canAddScreen)
         model.addScreen()
@@ -1131,7 +1198,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     /// before the call is saved, and the new recording has nothing of it.
     @Test func screenStartingAsTheRecordingEndsIsDropped() async throws {
         let (model, screen, recording) = try recordingWithAScreenToAdd()
-        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        defer { restore(model) }
         model.addScreen()
         await screen.isStarting()
         let stopping = Task { await model.stopRecording() }
@@ -1157,7 +1224,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     /// The screen can't be recorded: the call goes on without it, and it can be tried again.
     @Test func failedScreenLeavesTheRecording() async throws {
         let (model, screen, recording) = try recordingWithAScreenToAdd()
-        defer { model.newScreenRecorder = { ScreenRecorder() } }
+        defer { restore(model) }
         model.addScreen()
         await screen.isStarting()
         #expect(FileManager.default.fileExists(atPath: recording.videoURL.path))
@@ -1172,6 +1239,121 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
     }
 
+    /// The display picked mid-call is recorded, for this recording only, and switched in the same movie:
+    /// the last one picked wins, however fast.
+    @Test func switchesTheDisplay() async throws {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        defer { restore(model) }
+        let setting = model.chosenDisplay
+        model.displays.all.append(DisplayTests.display(3, "Beamer", x: 1920))
+        #expect(model.screenOptions.count == 3 && !model.screenOptions.contains(where: \.isOn))
+        model.screenOptions[1].choose()
+        screen.finishStart()
+        while model.canAddScreen || model.session?.addingScreen != nil { await Task.yield() }
+        #expect(model.session?.display == 2 && model.recordedDisplay == "LG")
+        #expect(model.screenOptions.map(\.isOn) == [false, true, false])
+
+        model.switchScreen(to: 1)
+        await screen.hasMoves(1)
+        model.switchScreen(to: 2)
+        model.switchScreen(to: 3)
+        #expect(screen.moves == [1] && model.session?.display == 2)
+        screen.finishMove()
+        await screen.hasMoves(2)
+        #expect(model.session?.display == 1)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(screen.moves == [1, 3] && model.session?.display == 3 && model.session?.screen === screen)
+        #expect(screen.starts == 1 && screen.stops == 0 && model.chosenDisplay == setting)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// The display can't be switched to: the one before goes on, and it can be tried again.
+    @Test func failedSwitchKeepsTheDisplay() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        model.switchScreen(to: 2)
+        await screen.hasMoves(1)
+        screen.finishMove(throwing: CocoaError(.featureUnsupported))
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 1 && model.session?.screen === screen && screen.stops == 0)
+        if case .problem = model.island {} else { Issue.record("The failure isn't shown") }
+        model.switchScreen(to: 2)
+        await screen.hasMoves(2)
+        screen.finishMove()
+        while model.session?.nextDisplay != nil { await Task.yield() }
+        #expect(model.session?.display == 2)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// The recording ends, and another begins, while the display switches: the save doesn't wait for
+    /// the switch, and the new recording has nothing of it, whether it works out or not.
+    @Test(arguments: [false, true]) func recordingEndsWhileTheDisplaySwitches(fails: Bool) async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        model.switchScreen(to: 2)
+        await screen.hasMoves(1)
+        await model.stopRecording()
+        #expect(screen.stops == 1)
+        let saved = try #require(model.store.current(recording.id))
+        defer { try? FileManager.default.removeItem(at: saved.folder) }
+        #expect(!saved.isUnsaved && FileManager.default.fileExists(atPath: saved.finalAudioURL.path))
+
+        let next = try store.create(app: nil, at: .now)
+        try twoSeconds(into: next.partialAudioURL)
+        model.debugRecord(next)
+        screen.finishMove(throwing: fails ? CocoaError(.featureUnsupported) : nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(screen.moves == [2] && model.session?.recording == next && model.session?.display == nil && model.canAddScreen)
+        #expect(model.island == .recording)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(next.id)).folder)
+    }
+
+    /// The display recorded is disconnected: the sound goes on, and there's no display to choose anymore.
+    @Test func stoppedCaptureHasNoDisplay() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        screen.onStop(CocoaError(.featureUnsupported))
+        while model.session?.display != nil { await Task.yield() }
+        #expect(model.session?.recording.id == recording.id && model.session?.screen === screen && !model.canAddScreen)
+        #expect(model.screenOptions.isEmpty && model.recordedDisplay == nil)
+        model.switchScreen(to: 2)
+        #expect(model.session?.nextDisplay == nil && screen.moves.isEmpty)
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// With a single display there's nothing to choose.
+    @Test func aSingleDisplayGivesNoChoice() async throws {
+        let (model, _, recording) = try recordingWithAScreenToAdd()
+        defer { restore(model) }
+        model.displays.all.removeLast()
+        #expect(model.screenOptions.isEmpty && model.screenSettings.isEmpty && model.canAddScreen)
+        await model.stopRecording()
+        #expect(model.screenOptions.isEmpty)
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    private func restore(_ model: AppModel) {
+        model.newScreenRecorder = { ScreenRecorder() }
+        model.displays.all = Displays().all
+    }
+
+    private func recordingOnTheFirstDisplay() async throws -> (AppModel, SlowScreen, Recording) {
+        let (model, screen, recording) = try recordingWithAScreenToAdd()
+        model.addScreen(on: 1)
+        screen.finishStart()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        return (model, screen, recording)
+    }
+
     private func recordingWithAScreenToAdd() throws -> (AppModel, SlowScreen, Recording) {
         // Over the user's own setting, and never written: no panel asks for the call's name.
         UserDefaults.standard.setVolatileDomain([CallNamePrompts.key: false], forName: UserDefaults.argumentDomain)
@@ -1179,6 +1361,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         let recording = try store.create(app: nil, at: .now)
         try twoSeconds(into: recording.partialAudioURL)
         model.newScreenRecorder = { screen }
+        model.displays.all = DisplayTests.two
         model.debugRecord(recording)
         return (model, screen, recording)
     }

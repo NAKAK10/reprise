@@ -212,18 +212,20 @@ extension MeetingApp {
         titles.compactMap(specificTitle).max { $0.count < $1.count }
     }
 
-    private func windowTitles() -> [String] {
+    /// Its windows on screen, as the window server has them.
+    func windows() -> [[String: Any]] {
         let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier))
-        // Window names can be absent without Screen Recording access.
         guard !pids.isEmpty,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         else { return [] }
-        return windows.compactMap { window in
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
-                  window[kCGWindowLayer as String] as? Int == 0 else { return nil }
-            return window[kCGWindowName as String] as? String
+        return windows.filter { window in
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t else { return false }
+            return pids.contains(pid) && window[kCGWindowLayer as String] as? Int == 0
         }
     }
+
+    /// Window names can be absent without Screen Recording access.
+    private func windowTitles() -> [String] { windows().compactMap { $0[kCGWindowName as String] as? String } }
 
     /// Firefox and Zen have no tabs in AppleScript: asked anyway, macOS would ask the user for nothing.
     private static let tabless: Set = ["org.mozilla.firefox", "app.zen-browser.zen"]

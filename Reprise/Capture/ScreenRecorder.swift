@@ -3,7 +3,7 @@ import ScreenCaptureKit
 import Synchronization
 import VideoToolbox
 
-/// Records the display that shows the call (minus Reprise's own windows) to a HEVC movie
+/// Records one display at a time (minus Reprise's own windows) to a HEVC movie
 /// without sound, from the start of the call or from any moment of it: the store gives it the
 /// call's sound from `audio.m4a` when the recording stops, so nothing captures the microphone or
 /// the Mac's sound a second time.
@@ -25,24 +25,18 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     class var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
 
-    /// Records the display that shows the call: the one under the window of the call's tab, or the
-    /// call app's largest window, otherwise the one with the menu bar.
-    func start(url: URL, showing app: MeetingApp?) async throws {
+    /// Records the display chosen. Automatic is the one that shows the call, otherwise the one with
+    /// the menu bar.
+    func start(url: URL, showing app: MeetingApp?, on choice: Display.Choice) async throws -> Display.Pick {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let area = { (rect: CGRect) in rect.isNull ? 0 : rect.width * rect.height }
-        let appWindows = content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == app?.id }
-        // A browser's window is titled after its tab in front: the call's, when it's on.
+        let displays = content.displays.map { Display(id: $0.displayID) }
+        let windows = app.map { app in content.windows.filter { $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == app.id } } ?? []
         let tabTitle = await MainActor.run { app?.isBrowser == true ? app?.page : nil }
-        let callWindow = appWindows.first { window in tabTitle.map { !$0.isEmpty && window.title?.contains($0) == true } == true }
-            ?? appWindows.max { area($0.frame) < area($1.frame) }
-        let underCall = callWindow.flatMap { window in
-            content.displays.max { area($0.frame.intersection(window.frame)) < area($1.frame.intersection(window.frame)) }
+        let call = Display.showingCall(in: windows.map { ($0.title, $0.frame) }, tabTitle: tabTitle, among: displays)
+        guard let pick = Display.pick(choice, call: call, main: CGMainDisplayID(), among: displays),
+              let filter = Self.filter(for: pick.id, in: content) else {
+            throw Failure("The display isn't connected.")
         }
-        guard let display = underCall ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
-            throw CocoaError(.featureUnsupported)
-        }
-        let reprise = content.applications.filter { $0.processID == getpid() }
-        let filter = SCContentFilter(display: display, excludingApplications: reprise, exceptingWindows: [])
 
         // Native resolution, capped: past 2560 pixels a call's picture gains little but size.
         var size = CGSize(width: filter.contentRect.width * CGFloat(filter.pointPixelScale),
@@ -55,6 +49,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
         config.height = Int(size.height) & ~1
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         config.showsCursor = true
+        config.scalesToFit = true // a display switched to later fills the movie, undistorted, with black bars around it
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange // what the encoder takes, at 3/8 the memory of BGRA
 
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
@@ -79,6 +74,22 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
+        return pick
+    }
+
+    /// Everything on the display but Reprise's own windows.
+    private static func filter(for id: Display.ID, in content: SCShareableContent) -> SCContentFilter? {
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { return nil }
+        return SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+    }
+
+    /// Goes on with another display in the same movie, at the size it began with. If that throws, the
+    /// one recorded so far goes on.
+    func move(to display: Display.ID) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let filter = Self.filter(for: display, in: content) else { throw Failure("The display isn't connected.") }
+        guard let stream else { throw CancellationError() } // stopped meanwhile
+        try await stream.updateContentFilter(filter)
     }
 
     func stop() async {

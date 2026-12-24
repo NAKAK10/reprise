@@ -248,8 +248,28 @@ private struct ScreenToggle: View {
     @Bindable var model: AppModel
 
     var body: some View {
+        Group {
+            if model.screenOptions.isEmpty { toggle } else { menu }
+        }
+        .looksForCallDisplay(model)
+    }
+
+    private var menu: some View {
+        let chosen = model.screenOptions.first(where: \.isOn)
+        return ScreenMenu(model: model, icon: icon, isOn: model.recordScreen) {
+            Divider()
+            Toggle("Don't Record the Screen", isOn: Binding { !model.recordScreen } set: { _ in model.recordScreen = false })
+        }
+        .help(chosen.map { "Recording the screen too: \($0.title)" } ?? "Also record the screen")
+        .accessibilityLabel("Record the screen")
+        .accessibilityValue(chosen?.title ?? String(localized: "Off"))
+    }
+
+    private var icon: String { model.recordScreen ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record" }
+
+    private var toggle: some View {
         Toggle(isOn: $model.recordScreen) {
-            Image(systemName: model.recordScreen ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record")
+            Image(systemName: icon)
         }
         .toggleStyle(.button)
         .buttonStyle(.glass)
@@ -259,10 +279,48 @@ private struct ScreenToggle: View {
     }
 }
 
+/// The displays to choose from, behind a round button.
+private struct ScreenMenu<More: View>: View {
+    let model: AppModel
+    let icon: String
+    var font: Font?
+    /// Filled with color, as a toggle that's on: a menu's button takes no prominent style.
+    var isOn = false
+    @ViewBuilder var more: More
+
+    var body: some View {
+        Menu {
+            ForEach(model.screenOptions) { option in
+                Toggle(option.line, isOn: Binding { option.isOn } set: { _ in option.choose() })
+            }
+            more
+        } label: {
+            Image(systemName: icon).font(font)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .fixedSize()
+        .background(isOn ? Color.accentColor : .clear, in: .circle)
+    }
+}
+
+extension View {
+    /// Finds the display that shows the call as a list of the displays comes up.
+    func looksForCallDisplay(_ model: AppModel) -> some View {
+        onAppear { model.displays.findCall(in: model.callToShow) }
+            .onChange(of: model.callToShow) { model.displays.findCall(in: model.callToShow) }
+    }
+}
+
 /// Compact while you're on the call (two dots + timer); hover to see the buttons.
 private struct RecordingContent: View {
     let model: AppModel
     @State private var expanded = false
+    @State private var hovered = false
+    /// The displays' menu is open: the pointer leaves the pill for it, and the button must stay.
+    @State private var choosing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -273,6 +331,7 @@ private struct RecordingContent: View {
             VoiceDots(levels: model.voices)
             if model.session?.screen != nil {
                 Image(systemName: "rectangle.inset.filled").font(.caption).foregroundStyle(.secondary)
+                    .help(model.recordedDisplay.map { "Recording the screen: \($0)" } ?? "")
             }
             Group {
                 if saving { Text("Saving…") } else { ElapsedTime(since: model.session?.recording.startedAt ?? .now) }
@@ -287,8 +346,16 @@ private struct RecordingContent: View {
                     .transition(.opacity)
             }
             // First, away from Stop: it goes once the screen is recorded, and the others move over.
-            if stoppable, let session = model.session, session.screen == nil {
-                Button(action: model.addScreen) {
+            // With several displays it stays, to switch between them.
+            if stoppable, !model.screenOptions.isEmpty {
+                ScreenMenu(model: model, icon: model.session?.screen == nil ? "rectangle.dashed.badge.record" : "rectangle.2.swap", font: .caption) {}
+                    .disabled(model.session?.screen == nil && !model.canAddScreen)
+                    .help(model.recordedDisplay.map { "Recording the screen: \($0). Switch to another display" } ?? "Also record the screen")
+                    .accessibilityLabel(model.session?.screen == nil ? "Record the Screen" : "Switch the Display")
+                    .looksForCallDisplay(model)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else if stoppable, let session = model.session, session.screen == nil {
+                Button { model.addScreen() } label: {
                     Image(systemName: "rectangle.dashed.badge.record").font(.caption)
                 }
                 .buttonStyle(.glass)
@@ -324,8 +391,11 @@ private struct RecordingContent: View {
         .frame(height: stoppable ? 40 : 32)
         .contentShape(.capsule)
         .onTapGesture(count: 2, perform: model.hidePill)
-        .onHover { hovering in
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3)) { expanded = hovering }
+        .onHover { hovered = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in choosing = expanded && !model.screenOptions.isEmpty }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in choosing = false }
+        .onChange(of: hovered || choosing) { _, open in
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3)) { expanded = open }
         }
         #if DEBUG
         .task {

@@ -20,9 +20,16 @@ struct MenuBarView: View {
 
             RecordRow(model: model)
             // While recording, this recording's: switched on, it stays on until the recording ends.
-            Toggle("Record the Screen", isOn: model.session.map { session in Binding { session.screen != nil } set: { _ in model.addScreen() } } ?? $model.recordScreen)
-                .toggleStyle(ChipToggleStyle(icon: "rectangle.inset.filled.badge.record"))
-                .disabled(model.session != nil && !model.canAddScreen)
+            let displays = model.screenOptions
+            if model.session != nil, !displays.isEmpty {
+                ScreenRow(model: model)
+            } else {
+                screenToggle
+            }
+            if model.session != nil || model.recordScreen {
+                ForEach(displays) { DisplayRow(option: $0) }
+                    .disabled(model.session?.addingScreen != nil)
+            }
             if model.session != nil {
                 Button(action: model.mark) {
                     HStack(spacing: 10) {
@@ -65,6 +72,13 @@ struct MenuBarView: View {
         .padding(5)
         .frame(width: 300)
         .onAppear { now = .now }
+        .looksForCallDisplay(model)
+    }
+
+    private var screenToggle: some View {
+        Toggle("Record the Screen", isOn: model.session.map { session in Binding { session.screen != nil } set: { _ in model.addScreen() } } ?? $model.recordScreen)
+            .toggleStyle(ChipToggleStyle(icon: "rectangle.inset.filled.badge.record"))
+            .disabled(model.session != nil && !model.canAddScreen)
     }
 
     private func open(_ recording: Recording?) {
@@ -102,6 +116,48 @@ private struct RecordRow: View {
         if let session = model.session { return session.recording.app.map { String(localized: "\($0.name) call") } ?? String(localized: "Without a call") }
         if let app = model.detector.active.first { return String(localized: "Call in \(app.name)") }
         return String(localized: "Waiting for calls")
+    }
+}
+
+/// Above the displays while recording: says which one is recorded, if any.
+private struct ScreenRow: View {
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Chip(icon: "rectangle.inset.filled.badge.record", tint: model.recordedDisplay == nil ? nil : .accentColor)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Record the Screen")
+                Group {
+                    if let display = model.recordedDisplay {
+                        Text("Recording \(display)")
+                    } else {
+                        Text(model.canAddScreen ? "Choose a display to start" : "Starting…")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct DisplayRow: View {
+    let option: ScreenOption
+
+    var body: some View {
+        Button(action: option.choose) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).frame(width: 26).opacity(option.isOn ? 1 : 0)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(option.title).lineLimit(1)
+                    if let detail = option.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .accessibilityAddTraits(option.isOn ? .isSelected : [])
     }
 }
 
