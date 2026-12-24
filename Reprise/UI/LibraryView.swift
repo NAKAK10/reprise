@@ -29,6 +29,9 @@ struct LibraryView: View {
                         }
                     }
                 }
+                if model.store.isFirstRead {
+                    Section { LoadingRows() }
+                }
                 // Not among what's searched or filtered: they aren't in the library.
                 if !model.store.discarded.isEmpty, search.isEmpty, !favoritesOnly, person == nil {
                     Section("Recently Discarded") {
@@ -76,7 +79,7 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
             .onDeleteCommand { if let selected { model.delete(selected, shown: shown, undo: undoManager) } }
             .overlay {
-                if !model.store.recordings.isEmpty, sections.isEmpty {
+                if !model.store.recordings.isEmpty, sections.isEmpty, !model.store.isFirstRead {
                     if !search.isEmpty {
                         ContentUnavailableView.search(text: search)
                     } else if let person { // none of their calls is a favorite, or their calls are in the Trash
@@ -127,6 +130,8 @@ struct LibraryView: View {
                 DiscardedDetail(recording: discarded, model: model)
                     .id(discarded.id)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+            } else if model.store.isFirstRead {
+                LoadingDetail()
             } else if model.store.recordings.isEmpty && model.store.isLibraryRead {
                 ContentUnavailableView {
                     Label("No Calls Yet", systemImage: "waveform")
@@ -243,6 +248,52 @@ private struct RecordingRow: View {
             }
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// In place of the library's calls while they're read for the first time. One row of the list, so
+/// there's nothing to select and VoiceOver says it once. It doesn't move, whatever Reduce Motion is.
+private struct LoadingRows: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach([22, 15, 27, 18, 24, 13], id: \.self) { length in
+                RecordingRow(recording: .placeholder(titled: length), isLive: false, isSaving: false, isDiscarded: true) // so not to drag out
+            }
+        }
+        .redacted(reason: .placeholder)
+        .allowsHitTesting(false)
+        .selectionDisabled()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading calls…")
+    }
+}
+
+/// In place of a call's details while there may be one to show. VoiceOver hears of it from the list.
+private struct LoadingDetail: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 14) {
+                AppIcon(app: nil, size: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: String(repeating: "x", count: 18)).font(.system(.title, weight: .bold))
+                    Text(verbatim: String(repeating: "x", count: 32))
+                }
+            }
+            RoundedRectangle(cornerRadius: 22).fill(.background.secondary).frame(height: 120) // the player's card
+        }
+        .redacted(reason: .placeholder)
+        .padding(32)
+        .frame(maxWidth: 820, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private extension Recording {
+    /// Never shown as it is, only as the shape of a row with a title this long.
+    static func placeholder(titled length: Int) -> Recording {
+        Recording(id: "", title: String(repeating: "x", count: length), app: nil, startedAt: .distantPast, duration: 0, hasVideo: false)
     }
 }
 

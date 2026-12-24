@@ -1150,12 +1150,56 @@ private actor HeldReads {
         await reads.returned(1)
         for _ in 0..<20 { await Task.yield() } // for the store to have what that read found
         #expect(shown() == [call.id])
+        #expect(!store.isFirstRead)
 
         try? files.removeItem(at: other)
         setenv("REPRISE_ROOT", library.path, 1)
         #expect(throws: Never.self) { try files.moveItem(at: aside, to: library) }
         await store.findLibrary()
         #expect(RecordingStore.root.path == library.path)
+        #expect(store.isFirstRead && shown().isEmpty) // another library: its calls aren't known yet
+        await store.libraryRead()
+        #expect(!store.isFirstRead && shown().contains(old.id))
+    }
+
+    /// The skeleton is only for a library not read yet: not for one read again, nor an empty one. The
+    /// calls on this Mac are listed meanwhile.
+    @Test func onlyTheFirstReadIsAFirstRead() async throws {
+        let unsaved = try call(titled: "On this Mac")
+        defer { try? FileManager.default.removeItem(at: unsaved.folder) }
+        let reads = HeldReads(holding: [1, 2])
+        let store = RecordingStore(read: { _ = await reads.read($0); return [] })
+        await reads.reached(1)
+        #expect(store.isFirstRead)
+        #expect(store.recordings.contains { $0.id == unsaved.id })
+        await reads.release(1)
+        await store.libraryRead()
+        #expect(!store.isFirstRead && store.isLibraryRead)
+        #expect(!store.recordings.contains { !$0.isUnsaved })
+
+        let again = store.reload()
+        await reads.reached(2)
+        #expect(!store.isFirstRead)
+        await reads.release(2)
+        await again.value
+        #expect(!store.isFirstRead)
+    }
+
+    /// A library that can't be read isn't being read for ever, and reading it again shows no skeleton.
+    @Test func aFailedFirstReadIsOver() async {
+        let reads = HeldReads(holding: [1, 2])
+        let store = RecordingStore(read: { _ = await reads.read($0); return nil })
+        await reads.reached(1)
+        #expect(store.isFirstRead)
+        await reads.release(1)
+        await store.libraryRead()
+        #expect(!store.isFirstRead && !store.isLibraryRead)
+
+        let again = store.reload()
+        await reads.reached(2)
+        #expect(!store.isFirstRead)
+        await reads.release(2)
+        await again.value
     }
 
     /// Reloaded ten times while the library was read: read once more after, not ten times, and never twice at once.

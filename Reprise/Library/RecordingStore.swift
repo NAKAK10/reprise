@@ -158,6 +158,7 @@ enum CalendarEvents {
         reading?.cancel()
         reading = nil
         unread = nil
+        isFirstRead = true
         sweeping = nil
         recordings.removeAll { !$0.isUnsaved } // their folders are found by the root: they'd point into the new one
         reload()
@@ -197,6 +198,9 @@ enum CalendarEvents {
     private(set) var unread: Set<Recording.ID>?
     /// Only then does an empty list mean there are no calls.
     var isLibraryRead: Bool { unread?.isEmpty == true }
+    /// While a library is read for the first time, at launch or once it's chosen: its calls aren't known
+    /// yet. Not while it's read again, nor once that read failed.
+    private(set) var isFirstRead = true
     /// The calls "Don't Save" was chosen for last, the latest first. Out of the library: not searched,
     /// indexed, uploaded or transcribed. Their IDs begin with the folder they're in, so their
     /// files are found as any call's, and none is taken for a call in the library.
@@ -254,6 +258,7 @@ enum CalendarEvents {
             changed = []
             let found = await read(Self.root)
             guard !Task.isCancelled else { return } // another folder is the library now
+            if isFirstRead { isFirstRead = false }
             guard let found else { continue } // the calls shown stay as they were
             var calls: [Recording] = [], unread: Set<Recording.ID> = []
             for (id, json) in found where !changed.contains(id) {

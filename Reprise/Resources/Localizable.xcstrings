@@ -1035,6 +1035,16 @@
         }
       }
     },
+    "Loading calls…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузка звонков…"
+          }
+        }
+      }
+    },
     "Local server" : {
       "localizations" : {
         "ru" : {
