@@ -769,6 +769,16 @@
         }
       }
     },
+    "Find More Participants" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти других участников"
+          }
+        }
+      }
+    },
     "Find…" : {
       "localizations" : {
         "ru" : {

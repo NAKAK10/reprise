@@ -101,10 +101,7 @@ enum IslandState: Equatable {
             // Then those in the library, where Reprise recorded once: once it's read and swept, and
             // looked for off the main thread, as the library may be in a cloud or on a server.
             await store.swept()
-            await store.libraryRead()
-            let candidates = store.recordings.filter { !$0.isUnsaved && !isLive($0) }.map { ($0.id, $0.partialAudioURL) }
-            let found = await Task.detached { candidates.filter { FileManager.default.fileExists(atPath: $0.1.path) }.map(\.0) }.value
-            let inLibrary = store.recordings.filter { found.contains($0.id) && !$0.isUnsaved && !isLive($0) } // still there meanwhile
+            let inLibrary = await store.calls(having: "audio.aac").filter { !isLive($0) }
             saving.formUnion(inLibrary.map(\.id))
             for recording in inLibrary { await recover(recording) }
             await store.trashOldScreens()

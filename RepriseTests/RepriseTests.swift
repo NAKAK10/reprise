@@ -428,16 +428,19 @@ private actor HeldReads {
     private var held: [Int: CheckedContinuation<Void, Never>] = [:]
     private var released: Set<Int> = []
     private var waiting: [(returned: Bool, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    /// The calls the last read has read, not only seen unchanged or left for later.
+    private(set) var lastRead: Set<Recording.ID> = []
 
     init(holding: Set<Int>) { self.holding = holding }
 
-    func read(_ root: URL) async -> RecordingStore.Files? {
+    func read(_ root: URL, _ wanted: RecordingStore.Wanted) async -> RecordingStore.Files? {
         started += 1
         let number = started
         reading += 1
         mostAtOnce = max(mostAtOnce, reading)
-        let files = await RecordingStore.readLibrary(at: root)
+        let files = await RecordingStore.readLibrary(at: root, for: wanted)
         haveRead += 1
+        lastRead = Set(files?.read.map(\.id) ?? [])
         wake()
         if holding.contains(number), !released.contains(number) { await withCheckedContinuation { held[number] = $0 } }
         reading -= 1
@@ -1088,7 +1091,7 @@ private actor HeldReads {
         let unsaved = try call(titled: "Moved", at: .now + 120) // of another time, as the one added: not to get the name the deleted one leaves
         defer { for call in [renamed, starred, deleted, putBack, unsaved] { try? files.removeItem(at: call.folder) } }
         let reads = HeldReads(holding: [2])
-        let store = RecordingStore(read: { await reads.read($0) })
+        let store = RecordingStore(read: { await reads.read($0, $1) })
         await store.libraryRead()
         let reading = store.reload()
         await reads.reached(2) // it has the library as it was
@@ -1135,7 +1138,7 @@ private actor HeldReads {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(call).write(to: other.appending(path: "\(call.id)/recording.json"))
         let reads = HeldReads(holding: [1])
-        let store = RecordingStore(read: { await reads.read($0) })
+        let store = RecordingStore(read: { await reads.read($0, $1) })
         await reads.reached(1)
 
         // From here on nothing throws: the tests' library is put back whatever happens.
@@ -1168,7 +1171,7 @@ private actor HeldReads {
         let unsaved = try call(titled: "On this Mac")
         defer { try? FileManager.default.removeItem(at: unsaved.folder) }
         let reads = HeldReads(holding: [1, 2])
-        let store = RecordingStore(read: { _ = await reads.read($0); return [] })
+        let store = RecordingStore(read: { _ = await reads.read($0, $1); return .init() })
         await reads.reached(1)
         #expect(store.isFirstRead)
         #expect(store.recordings.contains { $0.id == unsaved.id })
@@ -1188,7 +1191,7 @@ private actor HeldReads {
     /// A library that can't be read isn't being read for ever, and reading it again shows no skeleton.
     @Test func aFailedFirstReadIsOver() async {
         let reads = HeldReads(holding: [1, 2])
-        let store = RecordingStore(read: { _ = await reads.read($0); return nil })
+        let store = RecordingStore(read: { _ = await reads.read($0, $1); return nil })
         await reads.reached(1)
         #expect(store.isFirstRead)
         await reads.release(1)
@@ -1205,7 +1208,7 @@ private actor HeldReads {
     /// Reloaded ten times while the library was read: read once more after, not ten times, and never twice at once.
     @Test func readsDoNotPileUp() async {
         let reads = HeldReads(holding: [1])
-        let store = RecordingStore(read: { await reads.read($0) })
+        let store = RecordingStore(read: { await reads.read($0, $1) })
         await reads.reached(1)
         var reloading = store.reload()
         for _ in 1..<10 { reloading = store.reload() }
@@ -1224,7 +1227,7 @@ private actor HeldReads {
         let kept = try libraryCall(), unreadable = try libraryCall()
         defer { [kept, unreadable].forEach { try? files.removeItem(at: $0.folder) } }
         let reads = HeldReads(holding: [1])
-        let store = RecordingStore(read: { await reads.read($0) })
+        let store = RecordingStore(read: { await reads.read($0, $1) })
         await reads.reached(1)
         #expect(store.unread == nil)
         #expect(store.spotlightChanges(since: [kept.id]).map { $0.gone } == nil)
@@ -1252,6 +1255,138 @@ private actor HeldReads {
         #expect(launched.unread?.contains(unreadable.id) == true && !launched.isLibraryRead)
         #expect(!launched.recordings.contains { $0.id == unreadable.id })
         #expect(launched.spotlightChanges(since: library)?.gone.contains(unreadable.id) == false)
+    }
+
+    /// `count` calls saved in the library, a day apart, the latest first.
+    private func libraryCalls(_ count: Int) throws -> [Recording] {
+        try (1...count).map { day in
+            let recording = try store.create(app: nil, at: .now - Double(day) * 86_400, inLibrary: true)
+            store.save(recording)
+            return recording
+        }
+    }
+
+    /// At first only the latest calls are read, by their folders' names, and those not named by a date.
+    /// The rest are read as they're needed, and are never taken for gone meanwhile.
+    @Test func olderCallsAreReadOnceNeeded() async throws {
+        let files = FileManager.default, batch = RecordingStore.batch
+        let calls = try libraryCalls(2 * batch + 10), ids = calls.map(\.id)
+        let renamed = RecordingStore.root.appending(path: "Board meeting", directoryHint: .isDirectory)
+        defer { for folder in calls.map(\.folder) + [renamed] { try? files.removeItem(at: folder) } }
+        try files.moveItem(at: calls[batch + 1].folder, to: renamed)
+        let there = Set(ids).subtracting([ids[batch + 1]])
+        let reads = HeldReads(holding: [2])
+        let store = RecordingStore(read: { await reads.read($0, $1) })
+        let shown = { Set(store.recordings.filter { !$0.isUnsaved }.map(\.id)) }
+        await store.libraryRead()
+        #expect(shown() == Set(ids.prefix(batch) + ["Board meeting"]))
+        #expect(store.older == there.subtracting(ids.prefix(batch)) && !store.isLibraryRead && !store.isFirstRead)
+        #expect(store.recent(5).map(\.id) == Array(ids.prefix(5)))
+        #expect(await reads.started == 1) // Recent needs no more
+
+        let last = try #require(ids.last)
+        #expect(store.spotlightChanges(since: Set(ids))?.gone == [ids[batch + 1]]) // that folder is gone
+        store.readMore()
+        store.readMore() // still in sight: not more for it
+        await reads.reached(2)
+        #expect(!store.older.isEmpty && !store.isLibraryRead) // no search has seen them all yet
+        await reads.release(2)
+        await store.read([last]) // that very call, from Spotlight
+        #expect(shown() == Set(ids.prefix(2 * batch + 2) + ["Board meeting", last]).subtracting([ids[batch + 1]]))
+
+        try files.removeItem(at: calls[2 * batch + 5].folder)
+        await store.readAll()
+        #expect(store.isLibraryRead && shown() == there.union(["Board meeting"]).subtracting([ids[2 * batch + 5]]))
+        #expect(store.spotlightChanges(since: Set(ids))?.gone == [ids[batch + 1], ids[2 * batch + 5]])
+    }
+
+    /// More folders that aren't calls than are read at a time, in the middle: the calls after them are still reached.
+    @Test func foldersThatAreNotCallsDoNotHideOlderOnes() async throws {
+        let files = FileManager.default, calls = try libraryCalls(3 * RecordingStore.batch)
+        defer { for call in calls { try? files.removeItem(at: call.folder) } }
+        for call in calls.dropFirst(5).dropLast(5) { try files.removeItem(at: call.folder.appending(path: "recording.json")) }
+        let store = RecordingStore()
+        await store.libraryRead()
+        for _ in 0..<3 where !store.older.isEmpty {
+            store.readMore()
+            await store.reload().value
+        }
+        #expect(store.isLibraryRead)
+        #expect(store.recordings.filter { !$0.isUnsaved }.map(\.id) == (calls.prefix(5) + calls.suffix(5)).map(\.id))
+    }
+
+    /// Read again, only a call that's new or changed since is read, and a failed read keeps the older ones waiting.
+    @Test func onlyWhatChangedIsReadAgain() async throws {
+        let files = FileManager.default, calls = try libraryCalls(RecordingStore.batch + 3)
+        defer { for call in calls { try? files.removeItem(at: call.folder) } }
+        let reads = HeldReads(holding: [])
+        let store = RecordingStore(read: { await reads.read($0, $1) })
+        await store.libraryRead()
+        #expect(await reads.lastRead == Set(calls.prefix(RecordingStore.batch).map(\.id)))
+        await store.reload().value
+        #expect(await reads.lastRead.isEmpty)
+
+        var call = calls[3]
+        call.title = "Changed on another Mac"
+        self.store.save(call)
+        try files.removeItem(at: calls[4].folder)
+        let new = try libraryCall()
+        defer { try? files.removeItem(at: new.folder) }
+        await store.reload().value
+        #expect(await reads.lastRead == [call.id, new.id])
+        #expect(store.recordings.first { $0.id == call.id }?.title == call.title)
+        #expect(store.recordings.contains { $0.id == new.id } && !store.recordings.contains { $0.id == calls[4].id })
+
+        let shown = store.recordings.map(\.id), older = store.older
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: RecordingStore.root.path)
+        await store.readAll()
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: RecordingStore.root.path)
+        #expect(store.recordings.map(\.id) == shown && store.older == older && !older.isEmpty && store.readFailed)
+        await store.reload().value
+        #expect(store.isLibraryRead && !store.readFailed)
+    }
+
+    /// The repairs and the clean-up at launch read only the older calls they're about.
+    @Test func olderCallsAreFoundByTheirFiles() async throws {
+        let calls = try libraryCalls(RecordingStore.batch + 5), old = calls[RecordingStore.batch + 2]
+        defer { for call in calls { try? FileManager.default.removeItem(at: call.folder) } }
+        try Data([1]).write(to: old.videoURL)
+        let store = RecordingStore()
+        #expect(await store.calls(having: "screen.mov", before: old.startedAt - 2 * 86_400).isEmpty)
+        #expect(store.older.count == 5)
+        #expect(await store.calls(having: "screen.mov", before: .now).map(\.id) == [old.id])
+        #expect(store.older.count == 4)
+    }
+
+    /// The list reads more only once it's scrolled to its end, and a call opened from Spotlight at once.
+    @Test(.timeLimit(.minutes(1))) func theListReadsMoreAtItsEnd() async throws {
+        let batch = RecordingStore.batch, calls = try libraryCalls(4 * batch), model = AppModel.shared
+        defer {
+            for call in calls { try? FileManager.default.removeItem(at: call.folder) }
+            model.selection = nil
+        }
+        await model.store.reload().value
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentViewController = NSHostingController(rootView: LibraryView(model: model))
+        window.setContentSize(CGSize(width: 900, height: 600))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(1))
+        #expect(model.store.older.count == 3 * batch)
+
+        func table(in view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap(table).first }
+        let list = try #require(window.contentView.flatMap(table))
+        list.scrollRowToVisible(list.numberOfRows - 1)
+        while model.store.older.count == 3 * batch { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(model.store.older.count == 2 * batch) // no further on its own
+
+        model.selection = calls.last?.id
+        while model.store.older.count == 2 * batch { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(model.store.older.count == 2 * batch - 1)
+        #expect(model.store.recordings.contains { $0.id == calls.last?.id })
     }
 
     /// Pasted into an agent: who said what and when, the marks, and where the files are.

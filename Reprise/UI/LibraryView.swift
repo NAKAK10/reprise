@@ -19,6 +19,11 @@ struct LibraryView: View {
     var body: some View {
         let sections = self.sections
         let shown = sections.flatMap(\.recordings)
+        let store = model.store
+        let hasOlder = !store.older.isEmpty
+        let searched = !search.isEmpty || favoritesOnly || person != nil
+        // The call selected, if it's one of the older ones: from Spotlight, say.
+        let unreadSelection = model.selection.flatMap { store.older.contains($0) ? $0 : nil }
         NavigationSplitView {
             List(selection: $model.selection) {
                 ForEach(sections, id: \.title) { section in
@@ -31,6 +36,9 @@ struct LibraryView: View {
                 }
                 if model.store.isFirstRead {
                     Section { LoadingRows() }
+                } else if hasOlder, !store.readFailed {
+                    // Scrolled into sight, it has the next ones read. Made anew then: it may still be in sight.
+                    Section { LoadingRows().id(store.older.count).onAppear { store.readMore() } }
                 }
                 // Not among what's searched or filtered: they aren't in the library.
                 if !model.store.discarded.isEmpty, search.isEmpty, !favoritesOnly, person == nil {
@@ -79,7 +87,7 @@ struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
             .onDeleteCommand { if let selected { model.delete(selected, shown: shown, undo: undoManager) } }
             .overlay {
-                if !model.store.recordings.isEmpty, sections.isEmpty, !model.store.isFirstRead {
+                if !model.store.recordings.isEmpty, sections.isEmpty, !model.store.isFirstRead, !hasOlder { // else a match may be among those
                     if !search.isEmpty {
                         ContentUnavailableView.search(text: search)
                     } else if let person { // none of their calls is a favorite, or their calls are in the Trash
@@ -106,6 +114,9 @@ struct LibraryView: View {
                             .labelsHidden()
                         }
                     }
+                    if hasOlder { // someone may have been only in those
+                        Button("Find More Participants") { Task { await store.readAll() } }
+                    }
                 } label: {
                     Label("Filter", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                 } primaryAction: {
@@ -130,7 +141,7 @@ struct LibraryView: View {
                 DiscardedDetail(recording: discarded, model: model)
                     .id(discarded.id)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
-            } else if model.store.isFirstRead {
+            } else if model.store.isFirstRead || (unreadSelection != nil && !store.readFailed) {
                 LoadingDetail()
             } else if model.store.recordings.isEmpty && model.store.isLibraryRead {
                 ContentUnavailableView {
@@ -144,7 +155,7 @@ struct LibraryView: View {
         }
         .animation(.smooth(duration: 0.25), value: model.selection)
         // Not "0 calls" before the library is read.
-        .navigationSubtitle(model.store.recordings.isEmpty && !model.store.isLibraryRead ? Text(verbatim: "") : Text("^[\(model.store.recordings.count) call](inflect: true)"))
+        .navigationSubtitle(model.store.recordings.isEmpty && !model.store.isLibraryRead ? Text(verbatim: "") : Text("^[\(model.store.recordings.count + model.store.older.count) call](inflect: true)"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: model.toggleRecording) {
@@ -161,6 +172,8 @@ struct LibraryView: View {
         .onChange(of: model.store.unread == nil) { _, reading in // the window may open before the library is read
             if !reading, model.selection == nil { model.selection = model.store.recordings.first?.id }
         }
+        .task(id: searched && hasOlder) { if searched { await store.readAll() } }
+        .task(id: unreadSelection) { if let unreadSelection { await store.read([unreadSelection]) } }
         .onDisappear { model.store.forgetTranscripts() } // read for the search and the calls opened; the window's gone
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.store.reload() // calls removed or added in Finder meanwhile
