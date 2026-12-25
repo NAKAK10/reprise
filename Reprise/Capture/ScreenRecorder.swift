@@ -31,6 +31,8 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var isPaused = false
     private var pauses = 0
     private var black: CVPixelBuffer?
+    /// The picture a busy encoder didn't take, until it does or a newer one comes.
+    private var missed: CVPixelBuffer?
     /// The last frame's time, or when the movie last went on. A frame has to come after it.
     private var lastFrame = CMTime.invalid
 
@@ -148,7 +150,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
             self.stream = nil
             try? await stream.stopCapture()
         }
-        await withCheckedContinuation { done in
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async { // the last frame is in, and no black one comes after it
                 (self.writer, self.input) = (nil, nil)
                 done.resume()
@@ -182,12 +184,22 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
         // A screen that stands still can come with the time it last changed, in the pause or before it:
         // it shows from now. A time that goes back would fail the whole movie.
-        if lastFrame.isValid, time <= lastFrame {
-            append(image, at: Self.now)
-        } else if input.isReadyForMoreMediaData { // a busy encoder drops a frame, never stalls capture
+        if input.isReadyForMoreMediaData, !lastFrame.isValid || time > lastFrame {
             input.append(buffer)
             lastFrame = time
+            missed = nil
+        } else {
+            let isWaiting = missed != nil
+            missed = image
+            if !isWaiting { addMissed() }
         }
+    }
+
+    /// A busy encoder never stalls capture, but it's asked again: with the screen standing still, no
+    /// other frame comes, and the movie would stay black, or a picture behind.
+    private func addMissed() {
+        guard !isPaused, let image = missed else { return }
+        if append(image, at: Self.now) { missed = nil } else { queue.asyncAfter(deadline: .now() + 0.05) { self.addMissed() } }
     }
 
     /// False if the encoder is busy.
@@ -217,6 +229,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// On `queue`. Black from now until a frame comes in after `goOn()`.
     func goBlack() {
         isPaused = true
+        missed = nil
         pauses += 1
         addBlack(pauses)
     }

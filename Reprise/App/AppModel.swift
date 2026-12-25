@@ -727,8 +727,12 @@ struct ScreenOption: Identifiable {
     private func finish(_ session: Session) async {
         let ended = Date.now // the stop may only finish after the Mac wakes from sleep
         let audio = session.audio
-        // Going on or pausing just now: a capture that starts after the stop would never end.
-        if session.screen != nil { await session.addingScreen?.value }
+        // Going on or pausing just now: a capture that starts after the stop would never end. The
+        // microphone doesn't wait for that.
+        if session.screen != nil, let changing = session.addingScreen {
+            await Task.detached { audio.stop() }.value
+            await changing.value
+        }
         // The screen first: the movie lasts until it stops, and the audio's stop may take seconds.
         await session.screen?.stop()
         // Off the main thread: when Reprise is the last one on a Bluetooth mic, stopping waits for

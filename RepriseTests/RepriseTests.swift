@@ -813,7 +813,8 @@ struct ScreenRecorderTests {
 
         let movie = AVURLAsset(url: url)
         let start = CMTime(value: CMTimeValue(AudioConvertHostTimeToNanos(try #require(recorder.startHostTime))), timescale: 1_000_000_000)
-        #expect(abs(try await movie.load(.duration).seconds - (pausedAgain - start).seconds - 0.6) < 0.2)
+        let length = try await movie.load(.duration)
+        #expect(abs(length.seconds - (pausedAgain - start).seconds - 0.6) < 0.2)
         let frames = AVAssetImageGenerator(asset: movie)
         frames.requestedTimeToleranceBefore = .zero
         frames.requestedTimeToleranceAfter = .zero
