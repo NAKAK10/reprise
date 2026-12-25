@@ -66,7 +66,7 @@ struct ScreenOption: Identifiable {
         didSet {
             // Asked as it's switched on, not when the next call starts: the permission takes a
             // relaunch, and mid-call that splits the recording in two.
-            if recordScreen, !oldValue, !ScreenRecorder.hasPermission {
+            if recordScreen, !oldValue, !isTesting, !ScreenRecorder.hasPermission {
                 UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
                 CGRequestScreenCaptureAccess()
             }

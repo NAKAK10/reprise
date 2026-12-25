@@ -155,7 +155,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
             }
         }
         // A screen that stood still at the end, or a pause, still lasts until now.
-        if startHostTime != nil { writer.endSession(atSourceTime: Self.now) }
+        if startHostTime != nil { writer.endSession(atSourceTime: max(lastFrame, Self.now)) }
         input.markAsFinished()
         await writer.finishWriting()
     }
@@ -196,6 +196,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
         var newFormat: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &newFormat)
         guard let format = newFormat else { return true } // no use trying again at once
+        let time = lastFrame.isValid ? max(time, lastFrame + CMTime(value: 1, timescale: 1000)) : time // should a frame ever come from ahead of the clock
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var newFrame: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &newFrame)
@@ -210,7 +211,7 @@ nonisolated class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// On `queue`. The next frame ends the black.
     func goOn() {
         isPaused = false
-        if startHostTime != nil { lastFrame = Self.now }
+        if startHostTime != nil { lastFrame = max(lastFrame, Self.now) }
     }
 
     /// On `queue`. Black from now until a frame comes in after `goOn()`.

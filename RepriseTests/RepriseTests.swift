@@ -818,7 +818,8 @@ struct ScreenRecorderTests {
         frames.requestedTimeToleranceBefore = .zero
         frames.requestedTimeToleranceAfter = .zero
         let half = CMTime(value: 300, timescale: 1000)
-        for (time, isWhite) in [(CMTime.zero, false), (began - start + half, true), (paused - start + half, false), (resumed - start + half, true), (pausedAgain - start + half, false)] {
+        let looks: [(CMTime, Bool)] = [(.zero, false), (began - start + half, true), (paused - start + half, false), (resumed - start + half, true), (pausedAgain - start + half, false)]
+        for (time, isWhite) in looks {
             let image = try await frames.image(at: time).image
             let light = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 160, y: 120)?.usingColorSpace(.deviceRGB)).brightnessComponent
             #expect(isWhite ? light > 0.8 : light < 0.2, "\(light) at \(time.seconds)")
@@ -1460,11 +1461,12 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         let model = AppModel.shared
         let app = MeetingApp(id: "us.zoom.xos", name: "Zoom")
         defer { model.debugShow(.hidden) }
-        #expect(!model.recordScreen && !model.recordScreenByDefault)
+        let byDefault = model.recordScreenByDefault
+        #expect(model.recordScreen == byDefault)
         model.debugShow(.prompt(app))
-        model.recordScreen = true
+        model.recordScreen = !byDefault
         model.debugShow(.hidden)
-        #expect(!model.recordScreen)
+        #expect(model.recordScreen == byDefault)
     }
 
     /// The recording ends, and another begins, while the screen is starting: it's stopped, its movie goes
