@@ -765,6 +765,69 @@ struct PanelSpotTests {
     }
 }
 
+struct ScreenRecorderTests {
+    /// White, with the time a screen that stood still for a while may come with.
+    private func white(at time: CMTime) throws -> CMSampleBuffer {
+        var pixels: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()] as CFDictionary, &pixels)
+        let image = try #require(pixels)
+        CVPixelBufferLockBaseAddress(image, [])
+        for (plane, value) in [(0, 235), (1, 128)] as [(Int, Int32)] {
+            memset(CVPixelBufferGetBaseAddressOfPlane(image, plane)!, value, CVPixelBufferGetBytesPerRowOfPlane(image, plane) * CVPixelBufferGetHeightOfPlane(image, plane))
+        }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &format)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
+        var frame: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: try #require(format), sampleTiming: &timing, sampleBufferOut: &frame)
+        return try #require(frame)
+    }
+
+    /// One movie: black first, the screen, black while it's paused, the screen again, and black to the end.
+    @Test func aPauseIsBlackInTheSameMovie() async throws {
+        let url = URL.temporaryDirectory.appending(path: "\(UUID()).mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = ScreenRecorder()
+        recorder.startsBlack = true
+        try recorder.open(url, width: 320, height: 240)
+        let now = { CMClockGetTime(CMClockGetHostTimeClock()) }
+        let began = now()
+        let first = try white(at: began)
+        recorder.queue.sync { recorder.add(first) }
+        try await Task.sleep(for: .milliseconds(600))
+        let paused = now()
+        recorder.queue.sync { recorder.goBlack() }
+        let late = try white(at: now())
+        recorder.queue.sync { recorder.add(late) } // one still on its way: not in the movie
+        try await Task.sleep(for: .milliseconds(600))
+        let resumed = now()
+        let still = try white(at: paused + CMTime(value: 100, timescale: 1000)) // the screen last changed in the pause
+        recorder.queue.sync { recorder.goOn() }
+        recorder.queue.sync { recorder.add(still) }
+        try await Task.sleep(for: .milliseconds(600))
+        let pausedAgain = now()
+        recorder.queue.sync { recorder.goBlack() }
+        try await Task.sleep(for: .milliseconds(600))
+        await recorder.stop()
+
+        let movie = AVURLAsset(url: url)
+        let start = CMTime(value: CMTimeValue(AudioConvertHostTimeToNanos(try #require(recorder.startHostTime))), timescale: 1_000_000_000)
+        let length = try await movie.load(.duration)
+        #expect(abs(length.seconds - (pausedAgain - start).seconds - 0.6) < 0.2)
+        let frames = AVAssetImageGenerator(asset: movie)
+        frames.requestedTimeToleranceBefore = .zero
+        frames.requestedTimeToleranceAfter = .zero
+        let half = CMTime(value: 300, timescale: 1000)
+        let looks: [(CMTime, Bool)] = [(.zero, false), (began - start + half, true), (paused - start + half, false), (resumed - start + half, true), (pausedAgain - start + half, false)]
+        for (time, isWhite) in looks {
+            let image = try await frames.image(at: time).image
+            let light = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 160, y: 120)?.usingColorSpace(.deviceRGB)).brightnessComponent
+            #expect(isWhite ? light > 0.8 : light < 0.2, "\(light) at \(time.seconds)")
+        }
+    }
+}
+
 /// Records no screen: its start leaves a file, and lasts until the test ends it.
 nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable {
     override class var hasPermission: Bool { true }
@@ -801,6 +864,27 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
     }
 
     override func stop() async { counts.withLock { $0.stops += 1 } }
+
+    private let pausing = Mutex((pauses: 0, resumed: [Display.ID?](), waiting: [CheckedContinuation<Void, Error>]()))
+    var pauses: Int { pausing.withLock { $0.pauses } }
+    /// The displays asked for as it went on, in order.
+    var resumed: [Display.ID?] { pausing.withLock { $0.resumed } }
+
+    override func pause() async { pausing.withLock { $0.pauses += 1 } }
+
+    /// Lasts until the test ends it.
+    override func resume(showing app: MeetingApp?, on asked: Display.ID?) async throws -> Display.ID {
+        try await withCheckedThrowingContinuation { done in
+            pausing.withLock { $0.resumed.append(asked); $0.waiting.append(done) }
+        }
+        return try #require(Display.pick(asked, call: nil, main: 1, among: DisplayTests.two))
+    }
+
+    func hasResumed(_ count: Int) async { while resumed.count < count { await Task.yield() } }
+    func finishResume(throwing error: Error? = nil) {
+        let done = pausing.withLock { $0.waiting.removeFirst() }
+        if let error { done.resume(throwing: error) } else { done.resume() }
+    }
 
     func isStarting() async { for await _ in started {} }
     func finishStart(throwing error: Error? = nil) { finish.finish(throwing: error) }
@@ -1302,6 +1386,90 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         try FileManager.default.removeItem(at: saved.folder)
     }
 
+    /// Switched off and on again, the same recorder goes on in the same movie. The sound isn't touched.
+    @Test func screenGoesOffAndOnInOneMovie() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        pill.display = 2
+        #expect(screen.startsBlack)
+        for round in 1...2 {
+            model.toggleScreen()
+            #expect(model.session?.display == nil && !model.canAddScreen)
+            model.toggleScreen() // still pausing: a double-click does nothing more
+            while model.session?.addingScreen != nil { await Task.yield() }
+            #expect(screen.pauses == round && model.canAddScreen && model.recordedDisplay == nil)
+            model.switchScreen(to: 1) // nothing to switch
+            #expect(model.session?.nextDisplay == nil && screen.moves.isEmpty)
+
+            model.toggleScreen()
+            await screen.hasResumed(round)
+            screen.finishResume()
+            while model.session?.addingScreen != nil { await Task.yield() }
+            #expect(model.session?.display == 2 && model.session?.screen === screen)
+        }
+        #expect(screen.starts == 1 && screen.stops == 0 && screen.resumed == [2, 2])
+        #expect(FileManager.default.fileExists(atPath: recording.videoURL.path))
+
+        model.removeScreen()
+        await model.stopRecording() // while it's off
+        #expect(screen.stops == 1)
+        let saved = try #require(model.store.current(recording.id))
+        #expect(FileManager.default.fileExists(atPath: saved.videoURL.path))
+        try FileManager.default.removeItem(at: saved.folder)
+    }
+
+    /// The screen can't go on: the movie so far is kept, the sound goes on, and it can be tried again.
+    @Test func failedResumeKeepsTheMovie() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        model.removeScreen()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        model.addScreen()
+        await screen.hasResumed(1)
+        screen.finishResume(throwing: CocoaError(.featureUnsupported))
+        while !model.canAddScreen { await Task.yield() }
+        if case .problem = model.island {} else { Issue.record("The failure isn't shown") }
+        #expect(model.session?.screen === screen && model.session?.recording.hasVideo == true && screen.stops == 0)
+        #expect(FileManager.default.fileExists(atPath: recording.videoURL.path))
+
+        await model.stopRecording()
+        try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
+    }
+
+    /// The recording ends while the screen goes on again: it's stopped after that, not before, or the
+    /// capture would never end. The movie stays.
+    @Test func recordingEndsWhileTheScreenGoesOn() async throws {
+        let (model, screen, recording) = try await recordingOnTheFirstDisplay()
+        defer { restore(model) }
+        model.removeScreen()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        model.addScreen()
+        await screen.hasResumed(1)
+        let stopping = Task { await model.stopRecording() }
+        while model.session != nil { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(screen.stops == 0)
+        screen.finishResume()
+        await stopping.value
+        #expect(screen.stops == 1)
+        let saved = try #require(model.store.current(recording.id))
+        #expect(FileManager.default.fileExists(atPath: saved.videoURL.path))
+        try FileManager.default.removeItem(at: saved.folder)
+    }
+
+    /// Switched on for the next recording, in the menu bar or the prompt, the screen isn't for the ones after it.
+    @Test func theScreenIsForOnePrompt() {
+        let model = AppModel.shared
+        let app = MeetingApp(id: "us.zoom.xos", name: "Zoom")
+        defer { model.debugShow(.hidden) }
+        let byDefault = model.recordScreenByDefault
+        #expect(model.recordScreen == byDefault)
+        model.debugShow(.prompt(app))
+        model.recordScreen = !byDefault
+        model.debugShow(.hidden)
+        #expect(model.recordScreen == byDefault)
+    }
+
     /// The recording ends, and another begins, while the screen is starting: it's stopped, its movie goes
     /// before the call is saved, and the new recording has nothing of it.
     @Test func screenStartingAsTheRecordingEndsIsDropped() async throws {
@@ -1549,16 +1717,21 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)
     }
 
-    /// The display recorded is disconnected: the sound goes on, and there's no display to choose anymore.
+    /// The display recorded is disconnected: the sound goes on, and the screen can be added again.
     @Test func stoppedCaptureHasNoDisplay() async throws {
         let (model, screen, recording) = try await recordingOnTheFirstDisplay()
         defer { restore(model) }
         screen.onStop(CocoaError(.featureUnsupported))
         while model.session?.display != nil { await Task.yield() }
-        #expect(model.session?.recording.id == recording.id && model.session?.screen === screen && !model.canAddScreen)
-        #expect(model.screenOptions.isEmpty && model.recordedDisplay == nil)
+        #expect(model.session?.recording.id == recording.id && model.session?.screen === screen && model.canAddScreen)
+        #expect(!model.screenOptions.contains(where: \.isOn) && model.recordedDisplay == nil)
         model.switchScreen(to: 2)
         #expect(model.session?.nextDisplay == nil && screen.moves.isEmpty)
+        model.screenOptions[1].choose()
+        await screen.hasResumed(1)
+        screen.finishResume()
+        while model.session?.addingScreen != nil { await Task.yield() }
+        #expect(model.session?.display == 2 && screen.resumed == [2] && screen.starts == 1)
 
         await model.stopRecording()
         try FileManager.default.removeItem(at: #require(model.store.current(recording.id)).folder)

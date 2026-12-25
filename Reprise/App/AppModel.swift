@@ -41,7 +41,11 @@ struct ScreenOption: Identifiable {
     @ObservationIgnored private var afterTranscribing: [Recording.ID: [(Recording) -> Void]] = [:]
     private(set) var island = IslandState.hidden {
         // The prompt went away without a Record: nobody wanted that early audio.
-        didSet { if let app = preroll?.recording.app, island != .prompt(app) { discardPreroll() } }
+        didSet {
+            if let app = preroll?.recording.app, island != .prompt(app) { discardPreroll() }
+            // Nor the screen of the next call, if it was switched on for this one.
+            if case .prompt = oldValue, island != oldValue, !promptAccepted { recordScreen = recordScreenByDefault }
+        }
     }
     private(set) var session: Session? {
         didSet { if (session == nil) != (oldValue == nil) { RecordingControl.show(recording: session != nil) } }
@@ -56,15 +60,24 @@ struct ScreenOption: Identifiable {
     private(set) var transcriptionErrors: [Recording.ID: String] = [:]
     var selection: Recording.ID?
 
-    var recordScreen = UserDefaults.standard.bool(forKey: "recordScreen") {
+    /// Whether the next recording begins with the screen. Only that one: switched on once, it used to
+    /// stay on for every call after it. Another begins with what Settings say.
+    var recordScreen = UserDefaults.standard.bool(forKey: "recordScreenByDefault") {
         didSet {
-            UserDefaults.standard.set(recordScreen, forKey: "recordScreen")
             // Asked as it's switched on, not when the next call starts: the permission takes a
             // relaunch, and mid-call that splits the recording in two.
-            if recordScreen, !ScreenRecorder.hasPermission {
+            if recordScreen, !oldValue, !isTesting, !ScreenRecorder.hasPermission {
                 UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
                 CGRequestScreenCaptureAccess()
             }
+        }
+    }
+
+    /// Settings': every recording begins with the screen. Off unless it's switched on there.
+    var recordScreenByDefault = UserDefaults.standard.bool(forKey: "recordScreenByDefault") {
+        didSet {
+            UserDefaults.standard.set(recordScreenByDefault, forKey: "recordScreenByDefault")
+            recordScreen = recordScreenByDefault
         }
     }
 
@@ -73,14 +86,15 @@ struct ScreenOption: Identifiable {
     struct Session {
         var recording: Recording
         let audio: AudioRecorder
+        /// Once the screen has been recorded, also while it isn't: it goes on in the same movie.
         var screen: ScreenRecorder?
-        /// The display being recorded: none once macOS stopped the capture.
+        /// The display being recorded: none while the screen isn't, or once macOS stopped the capture.
         var display: Display.ID?
         /// The display asked for last, while the recording switches to it.
         var nextDisplay: Display.ID?
         /// It was picked in the menu bar: the pill moves there once it's recorded.
         var movesPill = false
-        /// The screen recording asked for mid-call, while it starts.
+        /// The screen recording switched on or off mid-call, while it starts or stops.
         var addingScreen: Task<Void, Never>?
     }
 
@@ -89,6 +103,7 @@ struct ScreenOption: Identifiable {
         detector.onEnd = { [unowned self] app in callEnded(app) }
         guard !isTesting else { return } // no calls and no repairs: the tests drive the pieces themselves
         UserDefaults.standard.removeObject(forKey: "recordedDisplay") // chosen in Settings before the pill's screen was recorded
+        UserDefaults.standard.removeObject(forKey: "recordScreen") // stayed on for all calls once it was switched on for one
         detector.start()
         // Otherwise the recording goes on through sleep: the room all night long.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [unowned self] _ in
@@ -281,7 +296,10 @@ struct ScreenOption: Identifiable {
         guard session == nil, !starting else { return } // a double-click must not start two recorders
         starting = true
         passedOver.stopAll()
-        defer { (starting, startingID) = (false, nil) }
+        defer {
+            (starting, startingID) = (false, nil)
+            recordScreen = recordScreenByDefault // it was for this recording
+        }
         do {
             var recording: Recording
             let audio: AudioRecorder
@@ -342,18 +360,22 @@ struct ScreenOption: Identifiable {
     /// Starts recording the screen into the call's folder. What it throws says why there's no picture.
     private func startScreen(of recording: Recording, on asked: Display.ID?, midCall: Bool = false) async throws -> (ScreenRecorder, Display.ID) {
         let recorder = newScreenRecorder()
+        recorder.startsBlack = midCall
         guard type(of: recorder).hasPermission else {
             UserDefaults.standard.set(true, forKey: "screenAccessRequested") // Settings offers the relaunch
             CGRequestScreenCaptureAccess()
             throw midCall ? Failure("Recording without the screen. Allow Screen Recording, then relaunch Reprise after this recording ends.")
                 : Failure("Recording without the screen. Allow Screen Recording, then relaunch Reprise.")
         }
-        recorder.onStop = { [weak self] error in // macOS ended it mid-call: the movie would freeze unnoticed
+        recorder.onStop = { [weak self] error in // macOS ended it mid-call: the movie would go black unnoticed
             let message = error.localizedDescription
             Task { @MainActor in
                 log.error("The screen recording stopped: \(message, privacy: .public)")
                 DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
-                if self?.session?.recording.id == recording.id { self?.session?.display = nil }
+                if self?.session?.recording.id == recording.id {
+                    self?.session?.display = nil
+                    self?.session?.nextDisplay = nil
+                }
                 self?.show(.problem(String(localized: "Recording without the screen: \(message)")), for: .seconds(8))
             }
         }
@@ -370,11 +392,26 @@ struct ScreenOption: Identifiable {
     /// The tests' own don't record the screen.
     @ObservationIgnored var newScreenRecorder: () -> ScreenRecorder = { ScreenRecorder() }
 
-    /// A recording goes on without the screen, which can still be added.
-    var canAddScreen: Bool { session.map { $0.screen == nil && $0.addingScreen == nil } ?? false }
+    /// A recording goes on without the screen, which can be added, for the first time or again.
+    var canAddScreen: Bool { session.map { $0.display == nil && $0.addingScreen == nil } ?? false }
 
-    /// Records the screen too, from now until the recording ends. Only this recording's: the setting
-    /// for the next ones stays as it is. `chosen`: the display to record, otherwise the pill's.
+    func toggleScreen() { session?.display == nil ? addScreen() : removeScreen() }
+
+    /// Stops recording the screen; the sound goes on. The movie is black until the screen is added again.
+    func removeScreen() {
+        guard let session, let screen = session.screen, session.display != nil, session.addingScreen == nil else { return }
+        let id = session.recording.id
+        DebugLog.shared.write("recording", "Screen recording of \(id) switched off \(Int(position(in: session)))s in")
+        self.session?.display = nil
+        self.session?.nextDisplay = nil
+        self.session?.addingScreen = Task {
+            await screen.pause()
+            if self.session?.recording.id == id { self.session?.addingScreen = nil }
+        }
+    }
+
+    /// Records the screen too, from now until it's switched off or the recording ends. Only this
+    /// recording's. `chosen`: the display to record, otherwise the pill's.
     func addScreen(on chosen: Display.ID? = nil) {
         guard canAddScreen, let session else { return } // a double-click must not start two recorders
         let recording = session.recording
@@ -383,10 +420,20 @@ struct ScreenOption: Identifiable {
             var screen: ScreenRecorder?
             var display: Display.ID?
             var problem = ""
-            do { (screen, display) = try await startScreen(of: recording, on: chosen ?? pillsDisplay, midCall: true) } catch { problem = error.localizedDescription }
+            do {
+                if let paused = session.screen { // the same movie goes on
+                    do { display = try await paused.resume(showing: recording.app, on: chosen ?? pillsDisplay) } catch {
+                        throw Failure("Recording without the screen: \(error.localizedDescription)")
+                    }
+                    screen = paused
+                } else {
+                    (screen, display) = try await startScreen(of: recording, on: chosen ?? pillsDisplay, midCall: true)
+                }
+            } catch { problem = error.localizedDescription }
             // The recording ended meanwhile: its save waits for this, and gets no movie of an instant.
+            // One that already has a movie keeps it: the save stops it.
             guard self.session?.recording.id == recording.id else {
-                if let screen {
+                if session.screen == nil, let screen {
                     await screen.stop()
                     try? FileManager.default.removeItem(at: recording.videoURL)
                 }
@@ -430,7 +477,7 @@ struct ScreenOption: Identifiable {
                 var problem: Error?
                 do { try await screen.move(to: next) } catch { problem = error }
                 // The recording ended meanwhile, or macOS stopped the capture and that's been said.
-                guard self.session?.recording.id == id, self.session?.display != nil else {
+                guard self.session?.recording.id == id, self.session?.display != nil, self.session?.nextDisplay != nil else {
                     DebugLog.shared.write("recording", "Screen of \(id) not switched to \(name(of: next)): it ended meanwhile")
                     break
                 }
@@ -492,16 +539,15 @@ struct ScreenOption: Identifiable {
     /// The name of the display being recorded, when there are others.
     var recordedDisplay: String? { displays.all.count > 1 ? session?.display.map(name) : nil }
 
-    /// The displays to choose from for this recording. None with a single display, or once macOS
-    /// stopped the capture.
+    /// The displays to choose from for this recording. None with a single display.
     var screenOptions: [ScreenOption] {
-        guard let session, displays.all.count > 1, session.screen == nil || session.display != nil else { return [] }
+        guard let session, displays.all.count > 1 else { return [] }
         let names = displays.names
         return displays.all.map { display in
             ScreenOption(id: display.id, title: names[display.id] ?? display.name,
                          detail: display.id == displays.call ? String(localized: "Shows the call") : nil,
                          isOn: display.id == session.display) { [self] in
-                session.screen == nil ? addScreen(on: display.id) : switchScreen(to: display.id, movingPill: true)
+                session.display == nil ? addScreen(on: display.id) : switchScreen(to: display.id, movingPill: true)
             }
         }
     }
@@ -681,6 +727,12 @@ struct ScreenOption: Identifiable {
     private func finish(_ session: Session) async {
         let ended = Date.now // the stop may only finish after the Mac wakes from sleep
         let audio = session.audio
+        // Going on or pausing just now: a capture that starts after the stop would never end. The
+        // microphone doesn't wait for that.
+        if session.screen != nil, let changing = session.addingScreen {
+            await Task.detached { audio.stop() }.value
+            await changing.value
+        }
         // The screen first: the movie lasts until it stops, and the audio's stop may take seconds.
         await session.screen?.stop()
         // Off the main thread: when Reprise is the last one on a Bluetooth mic, stopping waits for

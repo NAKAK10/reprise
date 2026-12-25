@@ -966,8 +966,9 @@ enum CalendarEvents {
         let composition = AVMutableComposition()
         let screen = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         try screen?.insertTimeRange(range, of: picture, at: .zero)
-        // Until the screen recording began, its first frame stays on rather than a black picture: the
-        // library opens a call on its screen, and Finder still makes a thumbnail. Only that frame gets longer.
+        // Until the screen recording began, its first frame stays on: the library opens a
+        // call on its screen, and Finder still makes a thumbnail. Added mid-call, the recorder made it
+        // a black one. Only that frame gets longer.
         let firstFrame = picture.makeSampleCursor(presentationTimeStamp: range.start).map { cursor in
             let shown = cursor.presentationTimeStamp
             return cursor.stepInPresentationOrder(byCount: 1) == 1 ? cursor.presentationTimeStamp - shown : range.duration

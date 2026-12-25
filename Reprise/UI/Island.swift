@@ -366,7 +366,7 @@ private struct RecordingContent: View {
         let stoppable = expanded && !saving
         HStack(spacing: 10) {
             VoiceDots(levels: model.voices)
-            if model.session?.screen != nil {
+            if model.session?.display != nil {
                 Image(systemName: "rectangle.inset.filled").font(.caption).foregroundStyle(.secondary)
                     .help(model.recordedDisplay.map { "Recording the screen: \($0). Drag the pill to another display to record that one instead." } ?? "")
             }
@@ -382,16 +382,18 @@ private struct RecordingContent: View {
                     .frame(maxWidth: 200)
                     .transition(.opacity)
             }
-            // First, away from Stop: it goes once the screen is recorded, and the others move over.
-            if stoppable, let session = model.session, session.screen == nil {
-                Button { model.addScreen() } label: {
-                    Image(systemName: "rectangle.dashed.badge.record").font(.caption)
+            // First, away from Stop. The screen is recorded from one click to the next.
+            if stoppable, let session = model.session {
+                let isOn = session.display != nil
+                Button(action: model.toggleScreen) {
+                    Image(systemName: isOn ? "rectangle.inset.filled.badge.record" : "rectangle.dashed.badge.record").font(.caption)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                .disabled(!model.canAddScreen)
-                .help("Also record the screen")
+                .disabled(session.addingScreen != nil)
+                .help(isOn ? "Stop recording the screen. The sound goes on." : "Also record the screen")
                 .accessibilityLabel("Record the Screen")
+                .accessibilityValue(isOn ? "On" : "Off")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
             if stoppable {
