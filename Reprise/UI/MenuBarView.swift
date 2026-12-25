@@ -19,7 +19,7 @@ struct MenuBarView: View {
                 .padding(.bottom, 6)
 
             RecordRow(model: model)
-            // While recording, this recording's: switched on, it stays on until the recording ends.
+            // While recording, this recording's, on and off at any moment. Before, the next one's.
             let displays = model.screenOptions
             if displays.isEmpty { screenToggle } else { ScreenRow(model: model) }
             ForEach(displays) { DisplayRow(option: $0) }
@@ -72,9 +72,9 @@ struct MenuBarView: View {
     }
 
     private var screenToggle: some View {
-        Toggle("Record the Screen", isOn: model.session.map { session in Binding { session.screen != nil } set: { _ in model.addScreen() } } ?? $model.recordScreen)
+        Toggle("Record the Screen", isOn: model.session.map { session in Binding { session.display != nil } set: { _ in model.toggleScreen() } } ?? $model.recordScreen)
             .toggleStyle(ChipToggleStyle(icon: "rectangle.inset.filled.badge.record"))
-            .disabled(model.session != nil && !model.canAddScreen)
+            .disabled(model.session?.addingScreen != nil)
     }
 
     private func open(_ recording: Recording?) {
@@ -115,28 +115,29 @@ private struct RecordRow: View {
     }
 }
 
-/// Above the displays while recording: says which one is recorded, if any.
+/// Above the displays while recording: says which one is recorded, if any, and switches it on and off.
 private struct ScreenRow: View {
     let model: AppModel
 
     var body: some View {
-        HStack(spacing: 10) {
-            Chip(icon: "rectangle.inset.filled.badge.record", tint: model.recordedDisplay == nil ? nil : .accentColor)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Record the Screen")
-                Group {
-                    if let display = model.recordedDisplay {
-                        Text("Recording \(display)")
-                    } else {
-                        Text(model.canAddScreen ? "Choose a display to start" : "Starting…")
+        Button(action: model.toggleScreen) {
+            HStack(spacing: 10) {
+                Chip(icon: "rectangle.inset.filled.badge.record", tint: model.recordedDisplay == nil ? nil : .accentColor)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Record the Screen")
+                    Group {
+                        if let display = model.recordedDisplay {
+                            Text("Recording \(display)")
+                        } else {
+                            Text(model.canAddScreen ? "Choose a display to start" : "One moment…")
+                        }
                     }
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .accessibilityElement(children: .combine)
+        .disabled(model.session?.addingScreen != nil)
+        .accessibilityAddTraits(model.recordedDisplay == nil ? [] : .isSelected)
     }
 }
 

@@ -1481,6 +1481,16 @@
         }
       }
     },
+    "One moment…" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Секунду…"
+          }
+        }
+      }
+    },
     "Only if you record the screen" : {
       "localizations" : {
         "ru" : {
@@ -2477,16 +2487,6 @@
         }
       }
     },
-    "Starting…" : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Запускается…"
-          }
-        }
-      }
-    },
     "Stop Recording" : {
       "localizations" : {
         "ru" : {
@@ -2503,6 +2503,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Остановить запись"
+          }
+        }
+      }
+    },
+    "Stop recording the screen. The sound goes on." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить запись экрана. Звук пишется дальше."
           }
         }
       }

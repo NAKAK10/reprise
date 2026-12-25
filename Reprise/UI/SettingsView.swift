@@ -114,7 +114,7 @@ private struct GeneralSettings: View {
                     Text("Name calls after calendar events")
                     Text("A call gets the title of the event going on when it starts.")
                 }
-                Toggle("Record the screen by default", isOn: $model.recordScreen)
+                Toggle("Record the screen by default", isOn: $model.recordScreenByDefault)
                 Toggle("Show the floating pill while recording", isOn: $showPill)
             }
             Section {

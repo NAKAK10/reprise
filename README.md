@@ -53,7 +53,7 @@ MIT, no paid version, no account. A call recorder needs your trust, and trust is
 
 - Finds calls in Zoom, Google Meet, Microsoft Teams, FaceTime, the Phone app, Slack, Telegram, WhatsApp, [and more](Reprise/Capture/MeetingDetector.swift), in apps and in browsers, and asks **Record this call?** Each app can be set to **Ask**, **Always Record** or **Ignore**.
 - Records your microphone and the sound of the Mac into one file, and the screen if you want it. For a podcast or an interview, each side can also go into a file of its own, as M4A or uncompressed WAV.
-- Adds the screen in the middle of a call, from the pill or the menu bar. The movie still has the call's sound from its first second.
+- Records just the sound, until you click the screen button on the pill or in the menu bar. Click again to stop recording the screen, as often as you like: it's all one movie with the whole call's sound, black where the screen wasn't recorded. To begin every call with the screen, switch it on in **Settings > General**.
 - With several displays, records the one the pill is on. Drag the pill to another display mid-call, and the same movie goes on there.
 - Marks a moment with one click on the pill or a hotkey, so you can find it later without taking notes.
 - Names a call after the calendar event it belongs to, with the people invited, if you want.
