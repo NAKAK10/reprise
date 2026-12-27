@@ -37,6 +37,25 @@ import Testing
         #expect(await answer.value == .save(nil))
     }
 
+    /// Asked during the call and not answered: taken back as it ends, and the usual question comes instead.
+    @Test(.timeLimit(.minutes(1))) func aQuestionDuringTheCallIsTakenBack() async throws {
+        let prompts = CallNamePrompts()
+        defer { prompts.keepDefaults() }
+        let during = Task { await prompts.ask(title: "Zoom call", recordingID: "call", duringCall: 3) }
+        while !prompts.isPending { await Task.yield() }
+        prompts.withdraw("another")
+        #expect(prompts.isPending)
+        prompts.withdraw("call")
+        #expect(await during.value == .atTheEnd)
+        #expect(!prompts.isPending)
+        let after = Task { await prompts.ask(title: "Zoom call", recordingID: "call") }
+        let panel = try await waitForPanel(prompts)
+        prompts.withdraw("call") // not this one
+        #expect(prompts.isPending)
+        panel.cancelOperation(nil)
+        #expect(await after.value == .save(nil))
+    }
+
     private func waitForPanel(_ prompts: CallNamePrompts) async throws -> NSPanel {
         while !prompts.isPending {
             try Task.checkCancellation()

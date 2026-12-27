@@ -28,6 +28,18 @@ struct Recording: Codable, Identifiable, Equatable {
     /// When "Don't Save" was chosen, in seconds since 1970: a date is written in whole seconds, and
     /// two calls discarded within one would lose their order. Not written for a call in the library.
     var discardedAt: TimeInterval?
+    /// Saved while it goes on: where the finished call goes, and what's there of it already. Only the
+    /// store changes it. Not written for a call in the library.
+    var parts: Parts?
+
+    nonisolated struct Parts: Codable, Equatable {
+        /// The name of the call's folder in the library.
+        var folder: String
+        /// The library that folder was made in; none until it is.
+        var library: String?
+        /// The sound so far: files of Reprise's own, to delete once the finished call is there. Noted before they are.
+        var files: [String] = []
+    }
 
     /// A folder's name has no "/": an ID with one is in the app's own folder.
     var folder: URL { (id.contains("/") ? RecordingStore.local : RecordingStore.root).appending(path: id, directoryHint: .isDirectory) }
@@ -434,6 +446,7 @@ enum CalendarEvents {
         decoder.dateDecodingStrategy = .iso8601
         var recording = try? decoder.decode(Recording.self, from: json)
         recording?.id = id // a folder copied or renamed in Finder is that folder, not the one it came from
+        if !id.contains("/") { recording?.parts = nil } // in the library: moved there just before a crash
         return recording
     }
 
@@ -529,22 +542,26 @@ enum CalendarEvents {
         app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
     }
 
+    /// The folder's name once the call has a title of its own; none for the title it gets by itself.
+    private static func name(_ folder: String, titled title: String, app: MeetingApp?) -> String? {
+        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))
+        let clean = String(String.UnicodeScalarView(title.unicodeScalars.map {
+            forbidden.contains($0) ? "-" : $0
+        })).trimmingCharacters(in: .whitespacesAndNewlines)
+        return title == genericTitle(for: app) || clean.isEmpty ? nil : "\(folder)(\(clean))"
+    }
+
     /// Saves the title chosen after a call and carries its files over to the named folder, beside the one it had.
     func moveFolder(of recording: Recording, named title: String) -> Recording {
         guard let index = recordings.firstIndex(where: { $0.id == recording.id }), !title.isEmpty else { return recording }
         var named = recordings[index]
         named.title = title
-        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))
-        let clean = String(String.UnicodeScalarView(title.unicodeScalars.map {
-            forbidden.contains($0) ? "-" : $0
-        })).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard title != Self.genericTitle(for: named.app), !clean.isEmpty else {
+        guard let base = Self.name(recording.id, titled: title, app: named.app) else {
             save(named)
             return named
         }
 
         let files = FileManager.default
-        let base = "\(recording.id)(\(clean))"
         var moved = named
         moved.id = base
         do {
@@ -639,6 +656,8 @@ enum CalendarEvents {
     }
 
     func save(_ recording: Recording) {
+        var recording = recording
+        if let known = recordings.first(where: { $0.id == recording.id }) { recording.parts = known.parts } // the copy may be from before a part was saved
         transcripts.removeValue(forKey: recording.id) // saved after a transcript is written
         phrases.removeValue(forKey: recording.id)
         do {
@@ -821,7 +840,7 @@ enum CalendarEvents {
             recording.duration = seconds // a recording cut short by a crash
         }
         if let saved = recordings.first(where: { $0.id == recording.id }) { // renamed or starred while saving
-            (recording.title, recording.favorite) = (saved.title, saved.favorite)
+            (recording.title, recording.favorite, recording.parts) = (saved.title, saved.favorite, saved.parts)
         }
         save(recording)
         return recording
@@ -904,7 +923,7 @@ enum CalendarEvents {
                 cut.hasVideo = await finishVideo(for: cut, at: stagedVideo, with: stagedMix)
             }
             if let saved = recordings.first(where: { $0.id == recording.id }) {
-                (cut.title, cut.favorite) = (saved.title, saved.favorite)
+                (cut.title, cut.favorite, cut.parts) = (saved.title, saved.favorite, saved.parts)
             }
             try Self.write(cut, into: staged)
             // Swap the whole folder so no partial cut can be published.
@@ -1021,7 +1040,9 @@ enum CalendarEvents {
     /// Moves the recording to the Trash, so it can be recovered. Returns where it is in the Trash.
     func delete(_ recording: Recording) -> URL? {
         var trashed: NSURL?
+        let parts = recordings.first { $0.id == recording.id }?.parts
         guard (try? FileManager.default.trashItem(at: recording.folder, resultingItemURL: &trashed)) != nil else { return nil }
+        if let parts { Task.detached { try? Self.removeParts(parts, toTrash: true) } } // the library may be slow
         try? FileManager.default.removeItem(at: recording.copiesFolder) // or they'd keep its space after the Trash is emptied
         recordings.removeAll { $0.id == recording.id }
         updateSpotlight()
@@ -1045,11 +1066,13 @@ enum CalendarEvents {
         await findLibrary()
         await swept() // a call being copied in is under a hidden name the sweep would take for a left-over
         let source = recording.folder, library = Self.root
+        let parts = recordings.first { $0.id == recording.id }?.parts ?? recording.parts
         let id: Recording.ID
         do {
             id = try await Task.detached { // a screen recording copied to another disk takes a while
                 try Self.makeLibrary(at: library)
-                return try Self.move(source, into: library)
+                guard let parts else { return try Self.move(source, into: library) }
+                return try Self.finish(parts, with: source, in: library)
             }.value
         } catch {
             if let kept = recordings.first(where: { $0.id == recording.id }) { try? Self.write(kept, into: source) } // changed meanwhile
@@ -1060,6 +1083,7 @@ enum CalendarEvents {
         var saved = recordings.first { $0.id == recording.id } ?? recording // renamed or starred meanwhile
         saved.id = id
         saved.discardedAt = nil
+        saved.parts = nil
         newIDs[recording.id] = id
         discarded.removeAll { $0.id == recording.id }
         recordings.removeAll { $0.id == recording.id || $0.id == id }
@@ -1070,6 +1094,189 @@ enum CalendarEvents {
         save(saved)
         DebugLog.shared.write("library", "Moved \(recording.id) to the library as \(id)")
         return saved
+    }
+
+    // MARK: Saved while it goes on
+
+    /// Saved now, while it's recorded, under the title it has: it isn't asked about at the end. Nothing
+    /// gets into the library yet.
+    func saveDuringCall(_ id: Recording.ID) {
+        guard let recording = recordings.first(where: { $0.id == id }), recording.parts == nil else { return }
+        let own = recording.folder.lastPathComponent
+        var folder = Self.name(own, titled: recording.title, app: recording.app) ?? own
+        // A title too long for a file name: under its default one, as after a call.
+        if Darwin.access(recording.folder.deletingLastPathComponent().appending(path: folder).path, F_OK) != 0, errno == ENAMETOOLONG { folder = own }
+        do { try keep(.init(folder: folder), of: id) } catch {
+            DebugLog.shared.write("parts", "Could not note that \(id) is saved: \(error.localizedDescription)")
+        }
+        DebugLog.shared.write("parts", "Saved during the call: \(id) as \(folder)")
+    }
+
+    /// Known here even if it can't be written.
+    private func keep(_ parts: Recording.Parts, of id: Recording.ID) throws {
+        guard let index = recordings.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        recordings[index].parts = parts
+        try Self.write(recordings[index], into: recordings[index].folder)
+    }
+
+    /// Adds the call's sound within `range`, in seconds, to its folder in the library, as a file that's
+    /// there only once it's whole. Returns where the next part begins. Nothing changes if it throws.
+    func addPart(of id: Recording.ID, from place: ADTSPlace, _ range: ClosedRange<TimeInterval>) async throws -> ADTSPlace {
+        guard let recording = recordings.first(where: { $0.id == id }), var parts = recording.parts else { throw CocoaError(.fileNoSuchFile) }
+        let stream = recording.partialAudioURL
+        // Not in the call's folder, which goes to the library with all that's in it.
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "reprise-part-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let part = scratch.appending(path: "part.m4a")
+        let end = try await Task.detached(priority: .utility) {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            let piece = scratch.appending(path: "part.aac")
+            let (end, seconds) = try place.copy(stream, until: range.upperBound, into: piece)
+            try await Self.remux(piece, to: part)
+            guard abs(try await AVURLAsset(url: part).load(.duration).seconds - seconds) < 0.1 else { throw CocoaError(.fileWriteUnknown) }
+            return end
+        }.value
+
+        await findLibrary()
+        let library = Self.root, before = parts
+        parts = try await Task.detached(priority: .utility) { [parts] in try Self.locate(parts, in: library) }.value
+        let folder = URL(filePath: parts.library ?? library.path, directoryHint: .isDirectory).appending(path: parts.folder, directoryHint: .isDirectory)
+        let name = await Task.detached(priority: .utility) { [count = parts.files.count] in
+            var number = count + 1
+            while FileManager.default.fileExists(atPath: folder.appending(path: PartSaver.fileName(number, range)).path) { number += 1 } // not one of ours
+            return PartSaver.fileName(number, range)
+        }.value
+        try Task.checkCancellation() // the call ended: all of it goes there now
+        parts.files.append(name)
+        do {
+            try keep(parts, of: id) // first, so that a crash leaves no part nobody knows of
+            try await Task.detached(priority: .utility) {
+                if !FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+                try Self.put(part, into: folder, as: name, by: scratch)
+            }.value
+        } catch {
+            parts.files = before.files
+            try? keep(parts, of: id)
+            throw error
+        }
+        DebugLog.shared.write("parts", "Added \(name) to \(folder.path)")
+        return end
+    }
+
+    /// Where the call's folder is, or where to make it: in the library, or in the one it was made in.
+    nonisolated private static func locate(_ parts: Recording.Parts, in library: URL) throws -> Recording.Parts {
+        var parts = parts
+        let files = FileManager.default
+        if let made = parts.library, let home = [library.path, made].first(where: { files.fileExists(atPath: "\($0)/\(parts.folder)") }) {
+            parts.library = home
+            return parts
+        }
+        try makeLibrary(at: library)
+        let name = parts.folder
+        var copy = 2
+        while files.fileExists(atPath: library.appending(path: parts.folder).path) {
+            parts.folder = "\(name) \(copy)"
+            copy += 1
+        }
+        parts.library = library.path
+        return parts
+    }
+
+    /// Puts a copy of `file` into `folder`, never over another one: under a hidden name until it's whole and
+    /// read back. On the same disk that's in `scratch`, so a cloud's folder never sees it.
+    nonisolated private static func put(_ file: URL, into folder: URL, as name: String, by scratch: URL) throws {
+        let files = FileManager.default
+        let disks = try [scratch, folder].map { try files.attributesOfItem(atPath: $0.path)[.systemNumber] as? Int }
+        let copy = (disks[0] == disks[1] ? scratch : folder).appending(path: "\(movePrefix)\(UUID())")
+        do {
+            try files.copyItem(at: file, to: copy)
+            guard files.contentsEqual(atPath: file.path, andPath: copy.path) else { throw CocoaError(.fileReadCorruptFile) }
+            try flush(copy)
+            let failure = rename(copy, to: folder.appending(path: name))
+            guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+        } catch {
+            try? files.removeItem(at: copy)
+            throw error
+        }
+    }
+
+    /// Moves the finished call to where its parts are, and only then deletes them. `recording.json` comes
+    /// last: until then the library doesn't take the folder for a call, and it can all be done again.
+    nonisolated private static func finish(_ parts: Recording.Parts, with call: URL, in library: URL) throws -> String {
+        let files = FileManager.default
+        let folder = library.appending(path: parts.folder, directoryHint: .isDirectory)
+        guard parts.library != nil, files.fileExists(atPath: folder.path), !holdsAnotherCall(folder, than: call) else {
+            // Never made, gone since, or in the library before this one.
+            let name: String
+            do { name = try move(call, into: library, as: parts.folder) } catch let error as POSIXError where error.code == .ENAMETOOLONG { name = try move(call, into: library) }
+            if let made = parts.library, made != library.path, hasSound(library.appending(path: name)) {
+                do { try removeParts(parts) } catch { // the call is saved, whatever becomes of them
+                    DebugLog.shared.write("parts", "Could not delete the parts of \(name) in \(made): \(error.localizedDescription)")
+                }
+            }
+            return name
+        }
+        let metadata = "recording.json"
+        for left in try files.contentsOfDirectory(atPath: folder.path) where left.hasPrefix(movePrefix) { try? files.removeItem(at: folder.appending(path: left)) }
+        let names = try files.contentsOfDirectory(atPath: call.path).filter { $0 != metadata && $0 != ".DS_Store" }
+        for name in names {
+            let file = call.appending(path: name), there = folder.appending(path: name)
+            if files.fileExists(atPath: there.path) {
+                if files.contentsEqual(atPath: file.path, andPath: there.path) { continue } // from a try before
+                try files.trashItem(at: there, resultingItemURL: nil) // the call was trimmed since
+            }
+            try put(file, into: folder, as: name, by: call.deletingLastPathComponent())
+        }
+        for name in names {
+            let sizes = try [call, folder].map { try files.attributesOfItem(atPath: $0.appending(path: name).path)[.size] as? Int }
+            guard sizes[0] == sizes[1] else { throw CocoaError(.fileWriteUnknown) }
+        }
+        if hasSound(folder) {
+            try? flush(folder)
+            try removeParts(.init(folder: parts.folder, library: library.path, files: parts.files))
+        } else {
+            DebugLog.shared.write("parts", "Kept the parts in \(folder.path): the finished call has no sound to play")
+        }
+        try Data(contentsOf: call.appending(path: metadata)).write(to: folder.appending(path: metadata), options: .atomic)
+        try? flush(folder.appending(path: metadata))
+        try? flush(folder)
+        let gone = call.deletingLastPathComponent().appending(path: "\(movePrefix)\(UUID())", directoryHint: .isDirectory)
+        do { // hidden first, as in `move`
+            try files.moveItem(at: call, to: gone)
+            try files.removeItem(at: gone)
+        } catch { // the next launch tries again
+            DebugLog.shared.write("library", "Could not delete \(call.path) after it was copied to \(folder.path): \(error.localizedDescription)")
+        }
+        return parts.folder
+    }
+
+    /// A call that isn't this one is in the folder.
+    nonisolated private static func holdsAnotherCall(_ folder: URL, than call: URL) -> Bool {
+        let file = folder.appending(path: "recording.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let started = [file, call.appending(path: "recording.json")].map { file in
+            (try? JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["startedAt"] as? String
+        }
+        return started[0] == nil || started[0] != started[1]
+    }
+
+    /// The whole call's sound is in the folder, and it opens.
+    nonisolated private static func hasSound(_ folder: URL) -> Bool {
+        ["audio.m4a", "audio.aac"].contains { ((try? AVAudioFile(forReading: folder.appending(path: $0)))?.length ?? 0) > 0 }
+    }
+
+    /// Deletes the parts, only those noted as Reprise's own, and their folder if nothing else is in it.
+    nonisolated private static func removeParts(_ parts: Recording.Parts, toTrash: Bool = false) throws {
+        guard let library = parts.library else { return }
+        let files = FileManager.default
+        let folder = URL(filePath: library, directoryHint: .isDirectory).appending(path: parts.folder, directoryHint: .isDirectory)
+        for name in parts.files where name.hasPrefix(PartSaver.filePrefix) && !name.contains("/") {
+            let part = folder.appending(path: name)
+            guard files.fileExists(atPath: part.path) else { continue }
+            if toTrash { try files.trashItem(at: part, resultingItemURL: nil) } else { try files.removeItem(at: part) }
+        }
+        if (try? files.contentsOfDirectory(atPath: folder.path)) == [".DS_Store"] { try? files.removeItem(at: folder.appending(path: ".DS_Store")) }
+        rmdir(folder.path) // only when it's empty
     }
 
     /// The discarded calls were in the hidden `.discarded` folder of the library once: moves them to
@@ -1155,8 +1362,8 @@ enum CalendarEvents {
     /// another call. Returns the name it got. To another disk it's copied under a hidden name, and gets
     /// its own once it's all there; only then does the original go. `comparing`: always copied, and read
     /// back first, for files a cloud may have only the names of.
-    nonisolated static func move(_ folder: URL, into parent: URL, comparing: Bool = false) throws -> String {
-        let name = folder.lastPathComponent
+    nonisolated static func move(_ folder: URL, into parent: URL, as name: String? = nil, comparing: Bool = false) throws -> String {
+        let name = name ?? folder.lastPathComponent
         if !comparing, let moved = try? rename(folder, into: parent, as: name) { return moved }
         let files = FileManager.default
         let copy = parent.appending(path: "\(movePrefix)\(UUID())", directoryHint: .isDirectory)
@@ -1190,17 +1397,19 @@ enum CalendarEvents {
     nonisolated private static func rename(_ folder: URL, into parent: URL, as name: String) throws -> String {
         var free = name, copy = 2
         while true {
-            let target = parent.appending(path: free, directoryHint: .isDirectory).path
-            if renamex_np(folder.path, target, UInt32(RENAME_EXCL)) == 0 { return free }
-            var failure = errno
-            if failure == ENOTSUP || failure == EINVAL { // a server or an old format: looked at first, then renamed
-                failure = Darwin.access(target, F_OK) == 0 ? EEXIST : Darwin.rename(folder.path, target) == 0 ? 0 : errno
-                if failure == 0 { return free }
-            }
+            let failure = rename(folder, to: parent.appending(path: free, directoryHint: .isDirectory))
+            if failure == 0 { return free }
             guard failure == EEXIST || failure == ENOTEMPTY else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
             free = "\(name) \(copy)"
             copy += 1
         }
+    }
+
+    /// Renames a file or a folder, never over another one. Returns what went wrong, or 0.
+    nonisolated private static func rename(_ item: URL, to target: URL) -> Int32 {
+        if renamex_np(item.path, target.path, UInt32(RENAME_EXCL)) == 0 { return 0 }
+        guard errno == ENOTSUP || errno == EINVAL else { return errno } // a server or an old format: looked at first, then renamed
+        return Darwin.access(target.path, F_OK) == 0 ? EEXIST : Darwin.rename(item.path, target.path) == 0 ? 0 : errno
     }
 
     nonisolated private static func flush(_ file: URL) throws {

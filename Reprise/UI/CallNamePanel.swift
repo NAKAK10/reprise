@@ -4,20 +4,25 @@ import SwiftUI
 enum CallNameDecision: Equatable {
     case save(String?)
     case discard
+    /// Asked during the call: not now. It's asked about once more after it.
+    case atTheEnd
 }
 
 @Observable final class CallNamePrompts {
     static let key = "askNameAfterCall"
 
-    private var pending: [(title: String, recordingID: Recording.ID, app: MeetingApp?, answer: CheckedContinuation<CallNameDecision, Never>)] = []
+    private var pending: [(title: String, recordingID: Recording.ID, app: MeetingApp?, minutes: Int?, answer: CheckedContinuation<CallNameDecision, Never>)] = []
     private var panel: CallNamePanel?
+    /// The recording asked about during its call, while the panel shows.
+    @ObservationIgnored private var shownDuringCall: Recording.ID?
 
     var isPending: Bool { panel != nil || !pending.isEmpty }
 
-    /// `app`: the call's, to ask on the screen it's on.
-    func ask(title: String, recordingID: Recording.ID, app: MeetingApp? = nil) async -> CallNameDecision {
+    /// `app`: the call's, to ask on the screen it's on. `duringCall`: it goes on, and once it's saved, its
+    /// sound is added every so many minutes. That panel doesn't take the keyboard from the app in use.
+    func ask(title: String, recordingID: Recording.ID, app: MeetingApp? = nil, duringCall minutes: Int? = nil) async -> CallNameDecision {
         await withCheckedContinuation { answer in
-            pending.append((title, recordingID, app, answer))
+            pending.append((title, recordingID, app, minutes, answer))
             log.notice("Call naming prompt queued for default title \(title, privacy: .public)")
             DebugLog.shared.write("naming", "Call naming prompt queued for \(recordingID)")
             showNext()
@@ -29,20 +34,35 @@ enum CallNameDecision: Equatable {
         pending.removeAll()
         panel?.close()
         for prompt in queued {
+            guard prompt.minutes == nil else {
+                prompt.answer.resume(returning: .atTheEnd)
+                continue
+            }
             log.notice("Call naming prompt resolved: kept default title \(prompt.title, privacy: .public)")
             DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): kept default title")
             prompt.answer.resume(returning: .save(nil))
         }
     }
 
+    /// Takes back the question asked during the call, if it isn't answered yet.
+    func withdraw(_ id: Recording.ID) {
+        let waiting = pending.filter { $0.recordingID == id && $0.minutes != nil }
+        pending.removeAll { $0.recordingID == id && $0.minutes != nil }
+        for prompt in waiting { prompt.answer.resume(returning: .atTheEnd) }
+        if shownDuringCall == id { panel?.close() }
+    }
+
     private func showNext() {
         guard panel == nil, !pending.isEmpty else { return }
         let prompt = pending.removeFirst()
-        let next = CallNamePanel(title: prompt.title, app: prompt.app) { [weak self] decision in
+        let next = CallNamePanel(title: prompt.title, app: prompt.app, minutes: prompt.minutes) { [weak self] decision in
             switch decision {
             case .discard:
                 log.notice("Call naming prompt resolved for \(prompt.recordingID, privacy: .public): discarded")
                 DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): discarded")
+            case .atTheEnd:
+                log.notice("Call naming prompt resolved for \(prompt.recordingID, privacy: .public): at the end")
+                DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): at the end")
             case .save(let title?) where !title.isEmpty && title != prompt.title:
                 log.notice("Call naming prompt resolved: entered title \(title, privacy: .public) for default \(prompt.title, privacy: .public)")
                 DebugLog.shared.write("naming", "Call naming prompt resolved for \(prompt.recordingID): renamed")
@@ -52,9 +72,11 @@ enum CallNameDecision: Equatable {
             }
             prompt.answer.resume(returning: decision)
             self?.panel = nil
+            self?.shownDuringCall = nil
             self?.showNext()
         }
         panel = next
+        shownDuringCall = prompt.minutes == nil ? nil : prompt.recordingID
         next.present()
         log.notice("Call naming prompt shown with default title \(prompt.title, privacy: .public)")
         DebugLog.shared.write("naming", "Call naming prompt shown for \(prompt.recordingID)")
@@ -66,21 +88,23 @@ enum CallNameDecision: Equatable {
 private final class CallNamePanel: NSPanel, NSWindowDelegate {
     private let place: PanelPlace
     private var answer: ((CallNameDecision) -> Void)?
+    private let isDuringCall: Bool
 
-    init(title: String, app: MeetingApp?, answer: @escaping (CallNameDecision) -> Void) {
+    init(title: String, app: MeetingApp?, minutes: Int?, answer: @escaping (CallNameDecision) -> Void) {
         self.answer = answer
+        isDuringCall = minutes != nil
         place = PanelPlace(key: "callNameOrigin", spot: .corner) { app }
         super.init(contentRect: .zero, styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
         isFloatingPanel = true
-        becomesKeyOnlyIfNeeded = false
+        becomesKeyOnlyIfNeeded = isDuringCall
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         sharingType = .none
         self.title = String(localized: "Save this call?")
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
-        contentView = NSHostingView(rootView: CallNameView(title: title) { [weak self] in
+        contentView = CallNameHost(rootView: CallNameView(title: title, minutes: minutes) { [weak self] in
             self?.place.reset(self)
         } submit: { [weak self] decision in
             self?.finish(with: decision)
@@ -94,7 +118,8 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
     func present() {
         if let contentView { setContentSize(contentView.fittingSize) }
         place.put(self)
-        makeKeyAndOrderFront(nil)
+        // During the call someone may be typing in it, or in another app: a click in the field takes the keyboard.
+        if isDuringCall { orderFrontRegardless() } else { makeKeyAndOrderFront(nil) }
     }
 
     @objc private func screensChanged() { place.put(self) }
@@ -108,7 +133,7 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         let complete = answer
         answer = nil
-        complete?(.save(nil))
+        complete?(isDuringCall ? .atTheEnd : .save(nil))
     }
 
     override func cancelOperation(_ sender: Any?) { close() }
@@ -121,32 +146,51 @@ private final class CallNamePanel: NSPanel, NSWindowDelegate {
     }
 }
 
+/// A click on a button counts at once, while another app has the keyboard.
+private final class CallNameHost: NSHostingView<CallNameView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private struct CallNameView: View {
     @State private var title: String
+    /// Asked during the call: how often its sound is added once it's saved.
+    let minutes: Int?
     let resetPosition: () -> Void
     let submit: (CallNameDecision) -> Void
 
-    init(title: String, resetPosition: @escaping () -> Void, submit: @escaping (CallNameDecision) -> Void) {
+    init(title: String, minutes: Int?, resetPosition: @escaping () -> Void, submit: @escaping (CallNameDecision) -> Void) {
         _title = State(initialValue: title)
+        self.minutes = minutes
         self.resetPosition = resetPosition
         self.submit = submit
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Save this call?").font(.headline).allowsHitTesting(false)
+            Text(minutes == nil ? "Save this call?" : "Save this call now?").font(.headline).allowsHitTesting(false)
             CallNameField(title: $title, submit: save)
-            Text("Enter to save · Esc to save with the default title")
+            Text(minutes == nil ? "Enter to save · Esc to save with the default title" : "Enter to save · Esc to save at the end")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .allowsHitTesting(false)
-            Text("Reprise keeps the last 5 calls you don't save, outside the library folder.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .allowsHitTesting(false)
+            Group {
+                if let minutes {
+                    Text("The recording goes on. Reprise puts the sound so far in the library folder and adds what's new every \(minutes) min.")
+                } else {
+                    Text("Reprise keeps the last 5 calls you don't save, outside the library folder.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .allowsHitTesting(false)
             HStack {
                 Spacer()
-                Button("Don't Save") { submit(.discard) }
+                if minutes == nil {
+                    Button("Don't Save") { submit(.discard) }
+                } else {
+                    Button("Save at the End") { submit(.atTheEnd) }
+                }
                 Button("Save") { save(title) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

@@ -24,6 +24,7 @@
 		42E4BDA9691FCB6468BC2149 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 930066FC9B07075718F9F50C /* AppModel.swift */; };
 		4744351757BD00328B62DE85 /* RecordingControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82B82F32217F8270628030C /* RecordingControl.swift */; };
 		494A4567C0927B18CAD22283 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 99DE1BB9800605B201A7E21C /* Localizable.xcstrings */; };
+		4D9C27BB932D5CE81BE9EF53 /* PartSaverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C016E79B5643967A924DA72 /* PartSaverTests.swift */; };
 		591DB9213208ADFD9A881DC1 /* MeetingDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9043239B474E12ECE71F5FD /* MeetingDetector.swift */; };
 		6734A3CE0D33599749EA695B /* ScreenOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB4964198B543DA997AADD8 /* ScreenOutline.swift */; };
 		6C7C5F6DBA86C3A26F028811 /* RepriseControls.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7CFA3FB35EBD9428265A0876 /* RepriseControls.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -37,6 +38,7 @@
 		7FAAF0B280BA1AADCD3A49A6 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D5314F710C5FABF64E3E34 /* MenuBarView.swift */; };
 		823A46C262162C27111ED865 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5EA41968814ACF5C3D8CFAC /* AudioRecorder.swift */; };
 		8BF78EF1EB1F59ABC1E1A310 /* CallNamePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BCF83D6C91064E39F0A7EA7 /* CallNamePanel.swift */; };
+		8C009BCDF39B5B8E9A806BEE /* PartSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE6E498F4D94B154509CB58 /* PartSaver.swift */; };
 		98D97C703C9350E172448EB4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 24C241E6D3E59E71BA7FCF35 /* Assets.xcassets */; };
 		9CCFD1A41E7DA5519FC3C862 /* AppShortcuts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 8B74C2926E335B3CA694E824 /* AppShortcuts.xcstrings */; };
 		A6664C5B85D3DAAF12320CE0 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 0AA994BD5852FCD005070692 /* Localizable.xcstrings */; };
@@ -118,6 +120,7 @@
 		4DBD3826D223B00CA49B5672 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		530209C8AB6693871B1104C6 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
 		67B64DEA37D02998C538DD3A /* Reprise.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reprise.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6C016E79B5643967A924DA72 /* PartSaverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartSaverTests.swift; sourceTree = "<group>"; };
 		7254F43FA5932C0E6BA997D7 /* CallNamePromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallNamePromptTests.swift; sourceTree = "<group>"; };
 		78F1C6956EB320A5F7D1E0C5 /* DriveOAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveOAuth.swift; sourceTree = "<group>"; };
 		7B7DEFA51BD022745B069C07 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
@@ -150,6 +153,7 @@
 		CCB88BA6CED02E9A036994DC /* CoreAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAudio.swift; sourceTree = "<group>"; };
 		CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogTests.swift; sourceTree = "<group>"; };
 		D1ABE7E7F554A86F2405D701 /* ExcludedSites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcludedSites.swift; sourceTree = "<group>"; };
+		DEE6E498F4D94B154509CB58 /* PartSaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartSaver.swift; sourceTree = "<group>"; };
 		E579EB008204A0C34306DC93 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
 		E82B82F32217F8270628030C /* RecordingControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingControl.swift; sourceTree = "<group>"; };
 		E82CE4AFB2ECB01BB6C1618C /* Reprise.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Reprise.entitlements; sourceTree = "<group>"; };
@@ -176,6 +180,7 @@
 				CE1CE9728083A3B9005EEEA2 /* DebugLogTests.swift */,
 				92D7A97E0A178B23A70E2B81 /* DriveTests.swift */,
 				89B70696D2C746BA1E34CE6A /* LibraryPathTests.swift */,
+				6C016E79B5643967A924DA72 /* PartSaverTests.swift */,
 				C8CE99097E36215A297E2A71 /* RepriseTests.swift */,
 				BCB5EE70F0C9439B0B2FF8C1 /* SilenceTrimTests.swift */,
 			);
@@ -297,6 +302,7 @@
 			isa = PBXGroup;
 			children = (
 				81DADD6DFBE031848E2C7386 /* LibraryPath.swift */,
+				DEE6E498F4D94B154509CB58 /* PartSaver.swift */,
 				CA49747C7F467D90DE80AC2A /* RecordingStore.swift */,
 				C280557AE8D30CA9C95CB56E /* SilenceTrim.swift */,
 			);
@@ -504,6 +510,7 @@
 				15186DE46E59593EB2169A68 /* DebugLogTests.swift in Sources */,
 				102CE45B15B7C433A3CEF7CD /* DriveTests.swift in Sources */,
 				E800BDC6EEB3767AEF7FC5DA /* LibraryPathTests.swift in Sources */,
+				4D9C27BB932D5CE81BE9EF53 /* PartSaverTests.swift in Sources */,
 				0CCD77FB1BC66CB469641CC4 /* RepriseTests.swift in Sources */,
 				12491E23CD07689140A439D4 /* SilenceTrimTests.swift in Sources */,
 			);
@@ -541,6 +548,7 @@
 				591DB9213208ADFD9A881DC1 /* MeetingDetector.swift in Sources */,
 				7FAAF0B280BA1AADCD3A49A6 /* MenuBarView.swift in Sources */,
 				C53580DAFA6AC90B8623EE05 /* PanelPlace.swift in Sources */,
+				8C009BCDF39B5B8E9A806BEE /* PartSaver.swift in Sources */,
 				6D28C0B2C85A94A0BF07F57B /* PermissionGuide.swift in Sources */,
 				4744351757BD00328B62DE85 /* RecordingControl.swift in Sources */,
 				3FF9052E9909A478527C5BC4 /* RecordingStore.swift in Sources */,
