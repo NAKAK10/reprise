@@ -521,7 +521,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "达到此时长后，Reprise会询问一次是否存储通话，之后按此间隔将新的声音添加到资料库文件夹。通话结束后，各个片段会合并为一个文件。"
+            "value" : "达到此时长后，Reprise会询问一次是否保存通话，之后按此间隔将新的声音添加到资料库文件夹。通话结束后，各个片段会合并为一个文件。"
           }
         }
       }
@@ -895,7 +895,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同时将双方声音分别存储为文件"
+            "value" : "同时将双方声音分别保存为文件"
           }
         }
       }
@@ -1201,7 +1201,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每次通话后询问是否存储"
+            "value" : "每次通话后询问是否保存"
           }
         }
       }
@@ -2407,19 +2407,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Anruf konnte nicht in die Mediathek bewegt werden. Reprise behält ihn und versucht es später erneut. %@"
+            "value" : "Der Anruf ist noch nicht in der Mediathek. Reprise versucht es später erneut. %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se ha podido mover la llamada a la biblioteca. Reprise la conserva y volverá a intentarlo más tarde. %@"
+            "value" : "La llamada aún no está en la biblioteca. Reprise lo reintentará más tarde. %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通話をライブラリに移動できませんでした。通話は保持されており、後でもう一度試します。%@"
+            "value" : "通話をライブラリに移動できませんでした。後で再試行します。%@"
           }
         },
         "ru" : {
@@ -2431,7 +2431,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法将通话移到资料库。Reprise会保留该通话，稍后重试。%@"
+            "value" : "无法将通话移到资料库。Reprise会稍后重试。%@"
           }
         }
       }
@@ -2509,19 +2509,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der bisherige Anruf konnte nicht gesichert werden. Die Aufnahme läuft weiter, und Reprise versucht es erneut. %@"
+            "value" : "Der Anruf ist noch nicht gesichert. Aufnahme läuft, Reprise versucht es erneut. %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se ha podido guardar la llamada hasta ahora. La grabación continúa y Reprise volverá a intentarlo. %@"
+            "value" : "Aún no se ha guardado la llamada. La grabación sigue y Reprise lo reintentará. %@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ここまでの通話を保存できませんでした。録音は続いており、もう一度保存を試します。%@"
+            "value" : "ここまでの通話を保存できませんでした。録音を続け、再試行します。%@"
           }
         },
         "ru" : {
@@ -2533,7 +2533,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法存储目前为止的通话。录音仍在继续，Reprise会重试。%@"
+            "value" : "无法保存目前为止的通话。录音仍在继续，Reprise会重试。%@"
           }
         }
       }
@@ -2567,7 +2567,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法存储资料库文件夹设置。"
+            "value" : "无法保存资料库文件夹设置。"
           }
         }
       }
@@ -2805,7 +2805,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法将Google Drive访问权限存储到钥匙串。"
+            "value" : "无法将Google Drive访问权限保存到钥匙串。"
           }
         }
       }
@@ -2839,7 +2839,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法存储或读取上传队列：%@"
+            "value" : "无法保存或读取上传队列：%@"
           }
         }
       }
@@ -2873,7 +2873,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法将Google Drive客户端密钥存储到钥匙串。"
+            "value" : "无法将Google Drive客户端密钥保存到钥匙串。"
           }
         }
       }
@@ -3281,7 +3281,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不存储"
+            "value" : "不保存"
           }
         }
       }
@@ -3325,7 +3325,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Symbol oben in die Liste ziehen"
+            "value" : "Symbol oben in die Liste ziehen"
           }
         },
         "es" : {
@@ -3519,7 +3519,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按Enter存储 · 按Esc在结束时存储"
+            "value" : "按Enter保存 · 按Esc在结束时保存"
           }
         }
       }
@@ -3553,7 +3553,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按Enter存储 · 按Esc以默认标题存储"
+            "value" : "按Enter保存 · 按Esc以默认标题保存"
           }
         }
       }
@@ -5071,13 +5071,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pfad des Mediathekordners"
+            "value" : "Ordnerpfad"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ruta de la carpeta de la biblioteca"
+            "value" : "Ruta de la carpeta"
           }
         },
         "ja" : {
@@ -6152,7 +6152,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未存储"
+            "value" : "未保存"
           }
         }
       }
@@ -6944,7 +6944,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pause"
+            "value" : "Anhalten"
           }
         },
         "es" : {
@@ -7274,7 +7274,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最近未存储"
+            "value" : "最近未保存"
           }
         }
       }
@@ -8466,7 +8466,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "保存しなかった通話は、最新の5件までライブラリフォルダの外に残ります。"
+            "value" : "保存しない通話も、最新5件はライブラリ外に残ります。"
           }
         },
         "ru" : {
@@ -8478,7 +8478,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reprise会在资料库文件夹之外保留最近5个未存储的通话。"
+            "value" : "Reprise会在资料库文件夹之外保留最近5个未保存的通话。"
           }
         }
       }
@@ -8682,7 +8682,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reprise会将新通话存储到此文件夹，并显示其中的通话。已录制的通话会留在原处：若要保留在资料库中，请在访达中将其文件夹移到这里。"
+            "value" : "Reprise会将新通话保存到此文件夹，并显示其中的通话。已录制的通话会留在原处：若要保留在资料库中，请在访达中将其文件夹移到这里。"
           }
         }
       }
@@ -8920,7 +8920,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "存储"
+            "value" : "保存"
           }
         }
       }
@@ -8954,7 +8954,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "结束时存储"
+            "value" : "结束时保存"
           }
         }
       }
@@ -8988,7 +8988,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通话期间存储"
+            "value" : "通话期间保存"
           }
         }
       }
@@ -9022,7 +9022,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通话期间存储"
+            "value" : "通话期间保存"
           }
         }
       }
@@ -9056,7 +9056,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要现在存储此通话吗？"
+            "value" : "要现在保存此通话吗？"
           }
         }
       }
@@ -9090,7 +9090,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要存储此通话吗？"
+            "value" : "要保存此通话吗？"
           }
         }
       }
@@ -9124,7 +9124,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已存储"
+            "value" : "已保存"
           }
         }
       }
@@ -9158,7 +9158,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "存储位置"
+            "value" : "保存位置"
           }
         }
       }
@@ -9192,7 +9192,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在存储…"
+            "value" : "正在保存…"
           }
         }
       }
@@ -9882,19 +9882,19 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Damit beide Seiten des Anrufs in der Aufnahme landen."
+            "value" : "Für beide Seiten des Anrufs."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para que los dos lados de la llamada queden en la grabación."
+            "value" : "Para grabar los dos lados de la llamada."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "自分と相手の両方の声を録音するために使います。"
+            "value" : "自分と相手の声を録音するために使います。"
           }
         },
         "ru" : {
@@ -10246,7 +10246,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "停止录音并存储。"
+            "value" : "停止录音并保存。"
           }
         }
       }
@@ -10262,13 +10262,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿Lo has activado? Vuelve a abrir Reprise para terminar."
+            "value" : "¿Activado? Vuelve a abrir para terminar."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オンにしましたか? Repriseを開き直すと完了します。"
+            "value" : "オンにしましたか? 開き直すと完了します。"
           }
         },
         "ru" : {
@@ -10392,7 +10392,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Festplatte ist voll. Reprise behält den Ton des Anrufs, bis wieder Platz ist."
+            "value" : "Kein Speicherplatz mehr. Reprise behält den Ton des Anrufs, bis wieder Platz ist."
           }
         },
         "es" : {
@@ -10596,7 +10596,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Aufnahme läuft weiter. Reprise legt den bisherigen Ton in den Mediathekordner und ergänzt alle %lld Min., was neu ist."
+            "value" : "Die Aufnahme läuft weiter. Reprise legt den bisherigen Ton in den Mediathekordner und ergänzt ihn alle %lld Min."
           }
         },
         "es" : {
@@ -10756,7 +10756,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通话存储后，快捷指令会收到其文件夹；如果Reprise自动转写通话，还会包含转写文本。它可以移动文件、对文件运行脚本或将文件发送出去。"
+            "value" : "通话保存后，快捷指令会收到其文件夹；如果Reprise自动转写通话，还会包含转写文本。它可以移动文件、对文件运行脚本或将文件发送出去。"
           }
         }
       }
@@ -10790,7 +10790,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尚无已存储的通话。"
+            "value" : "尚无已保存的通话。"
           }
         }
       }
@@ -10982,7 +10982,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "イベント名を通話名にするために使います"
+            "value" : "イベント名を通話名に使います"
           }
         },
         "ru" : {
@@ -11356,7 +11356,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "やり直す"
+            "value" : "再試行"
           }
         },
         "ru" : {
@@ -11968,7 +11968,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通話以外"
+            "value" : "通話以外の録音"
           }
         },
         "ru" : {
@@ -12286,7 +12286,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你选择了不存储此通话。Reprise会保留最近5个此类通话，更早的将永久删除。"
+            "value" : "你选择了不保存此通话。Reprise会保留最近5个此类通话，更早的将永久删除。"
           }
         }
       }
