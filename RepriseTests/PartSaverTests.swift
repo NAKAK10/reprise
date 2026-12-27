@@ -78,6 +78,16 @@ extension RecordingStoreTests {
         NSApp.windows.lazy.compactMap { $0 as? NSPanel }.first { $0.isVisible && ($0.initialFirstResponder as? NSTextField)?.stringValue == title }
     }
 
+    /// Clicks into the panel's field and types over the title.
+    private func type(_ text: String, in title: String) throws -> NSPanel {
+        #expect(Self.ignoresKeys)
+        let panel = try #require(panel(title))
+        panel.makeKey()
+        let editor = try #require((panel.initialFirstResponder as? NSTextField)?.currentEditor() as? NSTextView)
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        return panel
+    }
+
     private func answer(_ panel: NSPanel, named title: String) throws {
         let field = try #require(panel.initialFirstResponder as? NSTextField), text = NSTextView()
         text.string = title
@@ -163,6 +173,65 @@ extension RecordingStoreTests {
         let saved = try #require(model.store.current(recording.id))
         defer { try? files.removeItem(at: saved.folder) }
         #expect(try inLibrary(of: recording) == [recording.folder.lastPathComponent: finished])
+    }
+
+    /// A name is typed as the call ends. Asked after it: in the same panel, and once, also when it's answered at once. Not asked: it's the name.
+    @Test(arguments: ["asked", "answered at once", "setting off", "next call's prompt"]) func aNameTypedAsTheCallEnds(how: String) async throws {
+        let (model, recording) = try goingOn("Typed \(how)", for: 4)
+        let asks = ["asked", "answered at once"].contains(how)
+        model.debugRecord(recording, savingEvery: 3)
+        try await wait("the panel") { panel(recording.title) != nil }
+        let asked = try type("Weekly sync", in: recording.title)
+        if how != "setting off" { UserDefaults.standard.setVolatileDomain([CallNamePrompts.key: true, PartSaver.key: 0], forName: UserDefaults.argumentDomain) }
+        if how == "next call's prompt" { model.debugShow(.prompt(MeetingApp(id: "us.zoom.xos", name: "Zoom"))) }
+        let stopping = Task { await model.stopRecording() }
+        while model.session != nil { await Task.yield() }
+        #expect(asked.isVisible == asks)
+        if how == "asked" {
+            try await wait("the files") { files.fileExists(atPath: recording.finalAudioURL.path) && !files.fileExists(atPath: recording.partialAudioURL.path) }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(asked.isVisible && model.saving.contains(recording.id))
+            #expect(try inLibrary(of: recording).isEmpty)
+        }
+        if asks { try answer(asked, named: "Weekly sync") }
+        await stopping.value
+        model.debugShow(.hidden)
+        let saved = try #require(model.store.recordings.first { $0.startedAt == recording.startedAt })
+        defer { try? files.removeItem(at: saved.folder) }
+        #expect(saved.title == "Weekly sync" && !saved.isUnsaved && panel("Weekly sync") == nil)
+        #expect(try inLibrary(of: recording) == ["\(recording.folder.lastPathComponent)(Weekly sync)": finished])
+    }
+
+    /// Saved with a name in the call's last moment: it isn't asked about again.
+    @Test func savedJustBeforeTheEnd() async throws {
+        let (model, recording) = try goingOn("Last moment", for: 4)
+        model.debugRecord(recording, savingEvery: 3)
+        try await wait("the panel") { panel("Last moment") != nil }
+        UserDefaults.standard.setVolatileDomain([CallNamePrompts.key: true, PartSaver.key: 0], forName: UserDefaults.argumentDomain)
+        try answer(try #require(panel("Last moment")), named: "Planning")
+        await model.stopRecording()
+        let saved = try #require(model.store.recordings.first { $0.startedAt == recording.startedAt })
+        defer { try? files.removeItem(at: saved.folder) }
+        #expect(saved.title == "Planning")
+        #expect(try inLibrary(of: recording) == ["\(recording.folder.lastPathComponent)(Planning)": finished])
+    }
+
+    /// Switched off in the menu, or put off with Esc, after a name was typed: the question after the call begins with it.
+    @Test(arguments: ["off", "Esc"]) func aNameTypedBeforeIsAskedAboutAtTheEnd(how: String) async throws {
+        let (model, recording) = try goingOn("Put off \(how)", for: 4)
+        model.debugRecord(recording, savingEvery: 3)
+        try await wait("the panel") { panel(recording.title) != nil }
+        let asked = try type("Weekly sync", in: recording.title)
+        if how == "off" { model.session?.saver?.minutes = 0 } else { asked.cancelOperation(nil) }
+        #expect(!asked.isVisible)
+        UserDefaults.standard.setVolatileDomain([CallNamePrompts.key: true, PartSaver.key: 0], forName: UserDefaults.argumentDomain)
+        let stopping = Task { await model.stopRecording() }
+        try await wait("the question after the call") { panel("Weekly sync") != nil }
+        try answer(try #require(panel("Weekly sync")), named: "Weekly sync")
+        await stopping.value
+        let saved = try #require(model.store.recordings.first { $0.startedAt == recording.startedAt })
+        defer { try? files.removeItem(at: saved.folder) }
+        #expect(saved.title == "Weekly sync")
     }
 
     /// Switched off in the pill's menu, the question goes; on again, it comes back. Settings stay.

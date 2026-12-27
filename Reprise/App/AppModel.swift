@@ -729,7 +729,7 @@ struct ScreenOption: Identifiable {
         guard let session else { return }
         DebugLog.shared.write("recording", "Recording stop requested: \(session.recording.id)")
         self.session = nil
-        session.saver?.stop()
+        session.saver?.stop(asking: shouldAskForName)
         saving.insert(session.recording.id)
         // Ends after the stops before it too: the call that ended a moment ago may still be saving.
         stopping = Task { [previous = stopping] in
@@ -763,7 +763,7 @@ struct ScreenOption: Identifiable {
         // Saved during the call, it's in the library by its name already.
         let decision = recording.parts == nil && shouldAskForName
             ? await names.ask(title: recording.title, recordingID: recording.id, app: session.recording.app)
-            : .save(nil)
+            : names.settle(recording.id)
         let oldID = recording.id
         switch decision {
         case .discard:
