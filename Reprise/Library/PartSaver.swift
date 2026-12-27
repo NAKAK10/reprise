@@ -59,12 +59,12 @@ import AVFoundation
         schedule()
     }
 
-    /// The recording stops: no more parts, and the question is taken back.
-    func stop() {
+    /// The recording stops: no more parts. The question is taken back, or if it's asked `after` the call too, goes on as that one.
+    func stop(asking after: Bool) {
         isStopped = true
         timer?.cancel()
         work?.cancel()
-        names.withdraw(id)
+        if after { names.callEnded(id, title: store.current(id)?.title ?? "") } else { names.withdraw(id) }
     }
 
     /// Once a part on its way to the library is there, or an answer given just now is noted.
