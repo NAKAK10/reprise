@@ -9,6 +9,9 @@ import Synchronization
 import Testing
 @testable import Reprise
 
+/// What your side goes by in a transcript, in the language of the Mac.
+private let you = String(localized: "You")
+
 @MainActor struct MeetingAppTests {
     @Test(arguments: [
         ("us.zoom.xos", "Zoom"),
@@ -17,7 +20,7 @@ import Testing
         ("company.thebrowser.browser.helper", "Arc"),
         ("com.apple.WebKit.GPU", "Safari"),
         ("com.microsoft.teams2", "Microsoft Teams"),
-        ("com.apple.mobilephone", "Phone"),
+        ("com.apple.mobilephone", String(localized: "Phone")),
         ("ru.yandex.desktop.telemost", "Yandex Telemost"),
     ])
     func matchesCallApps(bundleID: String, name: String) {
@@ -973,6 +976,34 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         #expect(named.id == recording.id)
         #expect(FileManager.default.fileExists(atPath: recording.folder.path))
         #expect(store.recordings.contains(named))
+    }
+
+    /// Reprise may have been in another language when the call got its title: that's still no name of its own.
+    @Test(arguments: LocalizationTests.languages, [nil, "us.zoom.xos", "com.apple.mobilephone"])
+    func genericTitleInAnyLanguageKeepsTheOriginalFolder(language: String, bundleID: String?) throws {
+        let app = bundleID.flatMap(MeetingApp.matching)
+        let recording = try store.create(app: app, at: .now)
+        defer { try? FileManager.default.removeItem(at: recording.folder) }
+        store.save(recording)
+        let title = RecordingStore.genericTitle(for: app, in: Locale(identifier: language))
+        #expect(store.moveFolder(of: recording, named: title).id == recording.id)
+    }
+
+    /// Scripts read these: whatever language the Mac is in.
+    @Test func fileNamesAreTheSameInEveryLanguage() throws {
+        let date = try Date("2026-10-06T12:30:12Z", strategy: .iso8601)
+        for (app, name) in [(nil, "Recording"), (.phone, "Phone"), (.faceTime, "FaceTime")] as [(MeetingApp?, String)] {
+            let recording = try store.create(app: app, at: date)
+            defer { try? FileManager.default.removeItem(at: recording.folder) }
+            #expect(recording.folder.lastPathComponent.wholeMatch(of: /2026-10-0\d \d\d\.\d\d\.12 (.+)/)?.1 ?? "" == name)
+            #expect(recording.finalAudioURL.lastPathComponent == "audio.m4a" && recording.videoURL.lastPathComponent == "screen.mov")
+            #expect(recording.tracks.map(\.final.lastPathComponent) == ["you.m4a", "them.m4a"])
+            #expect(recording.losslessTracks.map(\.lastPathComponent) == ["you.wav", "them.wav"])
+            #expect(recording.transcriptURL.lastPathComponent == "transcript.txt" && recording.segmentsURL.lastPathComponent == "transcript.json")
+            store.save(recording)
+            #expect(FileManager.default.fileExists(atPath: recording.folder.appending(path: "recording.json").path))
+        }
+        #expect(PartSaver.fileName(1, 0...180) == "part-001 (0-3 min).m4a")
     }
 
     @Test func failedMoveKeepsTheFilesAndSavesTheTitle() throws {
@@ -2280,9 +2311,10 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         store.save(recording)
         let brief = store.brief(of: recording)
         #expect(brief.hasPrefix("# Standup\n"))
-        #expect(brief.contains("Files: `\(recording.folder.path)`") && brief.contains("Marked moments: 1:02"))
-        #expect(brief.contains("Participants: Anna and Boris"))
-        #expect(brief.hasSuffix("## Transcript\n\n[0:01] You: Hi all\n\n[1:01] Speaker 1: Ship it"))
+        // Reprise's own words are in the language of the Mac.
+        #expect(brief.contains(String(localized: "Files: `\(recording.folder.path)`")) && brief.contains(String(localized: "Marked moments: \("1:02")")))
+        #expect(brief.contains(String(localized: "Participants: \(["Anna", "Boris"].formatted(.list(type: .and)))")))
+        #expect(brief.hasSuffix("## \(String(localized: "Transcript"))\n\n[0:01] \(you): Hi all\n\n[1:01] \(String(localized: "Speaker \("1")")): Ship it"))
     }
 
     /// A voice named in the library is named in the text that search, Copy and Spotlight read; a
@@ -2294,9 +2326,9 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         try JSONEncoder().encode(Transcript(segments: segments)).write(to: recording.segmentsURL)
         store.save(recording)
         store.rename(voice: "1", to: " Anna ", in: recording)
-        #expect(store.transcript(of: recording) == "You: Hi\n\nAnna: Hello")
+        #expect(store.transcript(of: recording) == "\(you): Hi\n\nAnna: Hello")
         store.rename(voice: "1", to: " ", in: recording)
-        #expect(store.transcript(of: recording) == "You: Hi\n\nSpeaker 1: Hello" && store.phrases(of: recording)?.names == nil)
+        #expect(store.transcript(of: recording) == "\(you): Hi\n\n\(String(localized: "Speaker \("1")")): Hello" && store.phrases(of: recording)?.names == nil)
     }
 
     /// A library folder renamed in Finder is still the library; one deleted is gone.
@@ -2337,7 +2369,7 @@ nonisolated private final class SlowScreen: ScreenRecorder, @unchecked Sendable 
         let phrases = try #require(store.phrases(of: cut))
         #expect(phrases.segments.map(\.text) == ["Inside", "Across"])
         #expect(phrases.segments.map(\.start) == [0.4, 0.9] && phrases.segments.last?.end == 1)
-        #expect(store.transcript(of: cut) == "Anna: Inside\n\nYou: Across") // the voices keep their names
+        #expect(store.transcript(of: cut) == "Anna: Inside\n\n\(you): Across") // the voices keep their names
         #expect(FileManager.default.fileExists(atPath: trashed.appending(path: "audio.m4a").path))
     }
 
@@ -2477,7 +2509,7 @@ struct TranscriptTests {
     @Test func mergesSidesByTime() {
         let merged = Transcriber.merge(you: [phrase(nil, 1, "Hi"), phrase(nil, 8, "So")], them: [phrase(nil, 3, "Hello")])
         #expect(merged.segments == [phrase("you", 1, "Hi"), phrase("them", 3, "Hello"), phrase("you", 8, "So")])
-        #expect(merged.text == "You: Hi\n\nOthers: Hello\n\nYou: So")
+        #expect(merged.text == "\(you): Hi\n\n\(String(localized: "Others")): Hello\n\n\(you): So")
     }
 
     @Test func numbersTheVoicesTheServiceToldApart() {

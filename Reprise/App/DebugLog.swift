@@ -1,6 +1,32 @@
 import Foundation
 import OSLog
 
+/// An error of Reprise's own, which has its text in English too.
+nonisolated protocol LoggedError: LocalizedError {
+    var english: String { get }
+}
+
+nonisolated extension Error {
+    /// What went wrong, for the debug log: the same whatever language Reprise is in. macOS describes its
+    /// errors in that language, so those go by their domain, code and file.
+    var logText: String {
+        if let error = self as? any LoggedError { return error.english }
+        let error = self as NSError
+        let file = (error.userInfo[NSFilePathErrorKey] as? String).map { ": \($0)" } ?? ""
+        let cause = error.underlyingErrors.first.map { ", \($0.logText)" } ?? ""
+        return "\(error.domain) (\(error.code))\(file)\(cause)"
+    }
+}
+
+extension LocalizedStringResource {
+    /// The text as it is in the code.
+    nonisolated var english: String {
+        var text = self
+        text.locale = Locale(identifier: "en")
+        return String(localized: text)
+    }
+}
+
 /// Serializes appends, rotation, and clearing. Disabled calls don't evaluate the message or touch the file system.
 nonisolated final class DebugLog: @unchecked Sendable {
     static let key = "debugLogging"

@@ -31,9 +31,8 @@ nonisolated struct DriveHTTPError: LocalizedError {
         let code = "\(failure.domain) (\(failure.code))"
         // Locally authored failures and file errors provide context without including request URLs,
         // headers, response bodies, or the underlying error's userInfo.
-        if error is Failure || (error is CocoaError && !(error is DecodingError)) {
-            return "\(code): \(failure.localizedDescription)"
-        }
+        if let failure = error as? Failure { return "\(code): \(failure.english)" }
+        if error is CocoaError && !(error is DecodingError) { return failure.logText }
         return code
     }
 

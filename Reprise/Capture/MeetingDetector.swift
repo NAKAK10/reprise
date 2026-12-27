@@ -20,6 +20,9 @@ struct MeetingApp: Hashable, Codable, Identifiable, Sendable {
     /// Looked up once: list rows ask on every redraw, and each lookup goes to LaunchServices.
     private static var icons: [String: NSImage?] = [:]
 
+    /// For the names of calls' folders, the same in every language: only Phone's name is translated.
+    var folderName: String { self == .phone ? "Phone" : name }
+
     var isInstalled: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil }
 
     var isKnownCallApp: Bool { Self.known.contains(self) }

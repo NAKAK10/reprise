@@ -1,13 +1,71 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Audio or Video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio oder Video"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio o vídeo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オーディオまたはビデオ"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аудио или видео"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音频或视频"
+          }
+        }
+      }
+    },
     "NSAppleEventsUsageDescription" : {
       "comment" : "Privacy - AppleEvents Sending Usage Description",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise sieht sich die geöffneten Tabs im Browser an, um einen Webanruf nach seiner Website zu benennen, etwa Google Meet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise consulta las pestañas abiertas del navegador para poner a una llamada web el nombre de su sitio, como Google Meet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開いているタブを確認し、Web通話にGoogle Meetなどのサイト名を付けるために使用します。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reprise смотрит открытые вкладки браузера, чтобы назвать веб-звонок по сайту, например Google Meet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise会查看浏览器中打开的标签页，以网站名称（如Google Meet）命名网页通话。"
           }
         }
       }
@@ -15,10 +73,34 @@
     "NSAudioCaptureUsageDescription" : {
       "comment" : "Privacy - Audio Capture Usage Description",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise nimmt auf, was die anderen im Anruf sagen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise graba lo que dicen las demás personas de la llamada."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話相手の声を録音するために使用します。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reprise записывает, что говорят другие участники звонка."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise会录制通话中其他人说的话。"
           }
         }
       }
@@ -26,10 +108,34 @@
     "NSCalendarsFullAccessUsageDescription" : {
       "comment" : "Privacy - Calendars Full Access Usage Description",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise benennt jeden Anruf nach dem Kalenderereignis, zu dem er gehört."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise pone a cada llamada el nombre del evento del calendario al que pertenece."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カレンダーの対応するイベント名を通話に付けるために使用します。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reprise называет каждый звонок по событию календаря, к которому он относится."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise会以对应的日历日程命名每个通话。"
           }
         }
       }
@@ -37,10 +143,34 @@
     "NSMicrophoneUsageDescription" : {
       "comment" : "Privacy - Microphone Usage Description",
       "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise nimmt deine Stimme während der Anrufe auf, die du aufnehmen möchtest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise graba tu voz durante las llamadas que decides grabar."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音することを選んだ通話で、あなたの声を録音するために使用します。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reprise записывает ваш голос во время звонков, которые вы решили записать."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprise会在你选择录制的通话中录制你的声音。"
           }
         }
       }

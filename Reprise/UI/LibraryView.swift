@@ -236,7 +236,7 @@ private struct RecordingRow: View {
                 Text(recording.title).lineLimit(1)
                 Group {
                     if isLive {
-                        Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(isSaving ? Text("Saving…") : Text("Recording").foregroundStyle(.red))")
+                        Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(isSaving ? Text("Saving…") : Text(.recordingNow).foregroundStyle(.red))")
                     } else if recording.isUnsaved {
                         Text("\(recording.startedAt, format: .dateTime.hour().minute()) · \(Text("Not in the library folder").foregroundStyle(.orange))")
                     } else if isDiscarded { // under no day of its own
@@ -546,7 +546,7 @@ private struct LiveCard: View {
                 .font(.title2)
                 .foregroundStyle(.red)
             VStack(alignment: .leading, spacing: 1) {
-                Text(saving ? "Saving…" : "Recording").font(.headline)
+                Text(saving ? "Saving…" : .recordingNow).font(.headline)
                 Text(saving ? "You can play the call in a moment." : "You can play the call after it ends.")
                     .font(.callout).foregroundStyle(.secondary)
             }

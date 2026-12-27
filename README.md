@@ -64,7 +64,7 @@ MIT, no paid version, no account. A call recorder needs your trust, and trust is
 - Lives in the system: calls show up in Spotlight with their transcripts, Shortcuts can find and open them, and Control Center gets a Record switch.
 - Hands each saved call to a shortcut of your choice, to move the files, run a script on them, or send them on.
 - Optionally sends a call to a transcription service you choose, including [Refrain](https://github.com/nikiomori/Refrain), which transcribes on your own Mac.
-- Speaks English and Russian.
+- Speaks English, Japanese, Simplified Chinese, German, Spanish and Russian: the language of your Mac, or the one you choose for Reprise in **System Settings > General > Language & Region**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/library-dark.png">

@@ -77,7 +77,7 @@ import SwiftUI
             let was = granted
             refresh()
             if let active, granted.contains(active), !was.contains(active) {
-                AccessibilityNotification.Announcement("Allowed").post()
+                AccessibilityNotification.Announcement(String(localized: "Allowed")).post()
             }
             guard let frame = Self.systemSettingsFrame() else {
                 waited += 1

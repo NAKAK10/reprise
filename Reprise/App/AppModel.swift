@@ -330,7 +330,7 @@ struct ScreenOption: Identifiable {
             // Keep the audio going without the screen; a call is more important than its picture.
             var screen: ScreenRecorder?
             var display: Display.ID?
-            var screenProblem: String?
+            var screenProblem: Error?
             if recordScreen {
                 startsScreen = true
                 defer { startsScreen = false }
@@ -338,7 +338,7 @@ struct ScreenOption: Identifiable {
                 do {
                     (screen, display) = try await startScreen(of: recording, on: pillsDisplay)
                     recording.hasVideo = true
-                } catch { screenProblem = error.localizedDescription }
+                } catch { screenProblem = error }
             }
             session = Session(recording: recording, audio: audio, screen: screen, display: display,
                               saver: saver(of: recording, audio, minutes: UserDefaults.standard.integer(forKey: PartSaver.key)))
@@ -348,14 +348,14 @@ struct ScreenOption: Identifiable {
             pillHidden ? show(.recording, for: .seconds(2)) : show(.recording)
             if let display { join(pillAndScreen: display) }
             if let screenProblem {
-                DebugLog.shared.write("recording", "Screen capture unavailable for \(recording.id): \(screenProblem)")
-                show(.problem(screenProblem), for: .seconds(8))
+                DebugLog.shared.write("recording", "Screen capture unavailable for \(recording.id): \(screenProblem.logText)")
+                show(.problem(screenProblem.localizedDescription), for: .seconds(8))
             }
             Task { await watch(recording.id, audio) }
             if let app, !detector.active.contains(app) { stop() } // the call ended while starting
         } catch {
             log.error("Recording failed to start: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("recording", "Recording failed to start: \(error.localizedDescription)")
+            DebugLog.shared.write("recording", "Recording failed to start: \(error.logText)")
             show(.problem(error.localizedDescription), for: .seconds(6))
         }
     }
@@ -371,10 +371,10 @@ struct ScreenOption: Identifiable {
                 : Failure("Recording without the screen. Allow Screen Recording, then relaunch Reprise.")
         }
         recorder.onStop = { [weak self] error in // macOS ended it mid-call: the movie would go black unnoticed
-            let message = error.localizedDescription
+            let message = error.localizedDescription, logged = error.logText
             Task { @MainActor in
                 log.error("The screen recording stopped: \(message, privacy: .public)")
-                DebugLog.shared.write("recording", "The screen recording stopped: \(message)")
+                DebugLog.shared.write("recording", "The screen recording stopped: \(logged)")
                 if self?.session?.recording.id == recording.id {
                     self?.session?.display = nil
                     self?.session?.nextDisplay = nil
@@ -388,7 +388,7 @@ struct ScreenOption: Identifiable {
             return (recorder, display)
         } catch {
             try? FileManager.default.removeItem(at: recording.videoURL) // what the failed start left
-            throw Failure("Recording without the screen: \(error.localizedDescription)")
+            throw Failure("Recording without the screen: \(error.localizedDescription)", english: "Recording without the screen: \(error.logText)")
         }
     }
 
@@ -422,17 +422,17 @@ struct ScreenOption: Identifiable {
         self.session?.addingScreen = Task {
             var screen: ScreenRecorder?
             var display: Display.ID?
-            var problem = ""
+            var problem = "", logged = ""
             do {
                 if let paused = session.screen { // the same movie goes on
                     do { display = try await paused.resume(showing: recording.app, on: chosen ?? pillsDisplay) } catch {
-                        throw Failure("Recording without the screen: \(error.localizedDescription)")
+                        throw Failure("Recording without the screen: \(error.localizedDescription)", english: "Recording without the screen: \(error.logText)")
                     }
                     screen = paused
                 } else {
                     (screen, display) = try await startScreen(of: recording, on: chosen ?? pillsDisplay, midCall: true)
                 }
-            } catch { problem = error.localizedDescription }
+            } catch { (problem, logged) = (error.localizedDescription, error.logText) }
             // The recording ended meanwhile: its save waits for this, and gets no movie of an instant.
             // One that already has a movie keeps it: the save stops it.
             guard self.session?.recording.id == recording.id else {
@@ -440,14 +440,14 @@ struct ScreenOption: Identifiable {
                     await screen.stop()
                     try? FileManager.default.removeItem(at: recording.videoURL)
                 }
-                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id): the recording ended while it started. \(problem)")
+                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id): the recording ended while it started. \(logged)")
                 return
             }
             self.session?.addingScreen = nil
             let at = Int(position(in: session))
             guard let screen else {
                 log.error("The screen recording wasn't added: \(problem, privacy: .public)")
-                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id) \(at)s in: \(problem)")
+                DebugLog.shared.write("recording", "Screen recording not added to \(recording.id) \(at)s in: \(logged)")
                 return show(.problem(problem), for: .seconds(8))
             }
             self.session?.screen = screen
@@ -486,7 +486,7 @@ struct ScreenOption: Identifiable {
                 }
                 if let problem {
                     log.error("The screen recording didn't switch: \(problem.localizedDescription, privacy: .public)")
-                    DebugLog.shared.write("recording", "Screen of \(id) not switched from \(name(of: from)) to \(name(of: next)): \(problem.localizedDescription)")
+                    DebugLog.shared.write("recording", "Screen of \(id) not switched from \(name(of: from)) to \(name(of: next)): \(problem.logText)")
                     guard self.session?.nextDisplay == next else { continue } // another one was picked since
                     show(.problem(String(localized: "Couldn't switch the display. Still recording \(name(of: from)).")), for: .seconds(8))
                     break
@@ -530,7 +530,7 @@ struct ScreenOption: Identifiable {
         pillDrop = nil
     }
 
-    func name(of display: Display.ID) -> String { displays.names[display] ?? "display \(display)" }
+    func name(of display: Display.ID) -> String { displays.names[display] ?? String(localized: "display \(display)") }
 
     /// The call the displays are chosen for.
     var callToShow: MeetingApp? {
@@ -569,7 +569,7 @@ struct ScreenOption: Identifiable {
     /// without the other side (both usually a missing permission).
     private func watch(_ id: Recording.ID, _ audio: AudioRecorder) async {
         var captured = -1
-        var shown: String? // each warning once while it lasts, so another one still gets through
+        var shown: LocalizedStringResource? // each warning once while it lasts, so another one still gets through
         var stalledBefore = false
         var healAfter = Self.healAfter
         for tick in 0... {
@@ -580,17 +580,22 @@ struct ScreenOption: Identifiable {
             let now = audio.framesCaptured
             let stalled = tick > 0 && now == captured
             let diskFull = audio.isWaitingForDisk
-            let problem = tick == 0 ? nil
-                : !audio.hasHeardSound ? String(localized: "No sound is coming in. Check Privacy & Security.")
-                : diskFull ? String(localized: "The disk is full. Reprise keeps the call's sound until there's space.")
-                : stalled && stalledBefore ? String(localized: "The recording stopped getting sound. Check the microphone and the free disk space.")
-                // Three minutes in: a waiting room is silent too.
-                : tick >= 36 && session.recording.app != nil && !audio.hasHeardThem ? String(localized: "No sound from the other side yet. Check System Audio Recording in Privacy & Security.")
-                : nil
+            var problem: LocalizedStringResource?
+            if tick == 0 {
+                problem = nil
+            } else if !audio.hasHeardSound {
+                problem = "No sound is coming in. Check Privacy & Security."
+            } else if diskFull {
+                problem = "The disk is full. Reprise keeps the call's sound until there's space."
+            } else if stalled && stalledBefore {
+                problem = "The recording stopped getting sound. Check the microphone and the free disk space."
+            } else if tick >= 36 && session.recording.app != nil && !audio.hasHeardThem { // three minutes in: a waiting room is silent too
+                problem = "No sound from the other side yet. Check System Audio Recording in Privacy & Security."
+            }
             if let problem, problem != shown {
-                log.notice("Warned: \(problem, privacy: .public)")
-                DebugLog.shared.write("recording", "Recording \(id) warning: \(problem)")
-                show(.problem(problem), for: .seconds(8))
+                log.notice("Warned: \(problem.english, privacy: .public)")
+                DebugLog.shared.write("recording", "Recording \(id) warning: \(problem.english)")
+                show(.problem(String(localized: problem)), for: .seconds(8))
             }
             shown = problem
             if stalled, !diskFull { // a new microphone wouldn't make room
@@ -598,7 +603,7 @@ struct ScreenOption: Identifiable {
                 DebugLog.shared.write("recording", "The recording stopped getting sound; restarting it on the current microphone")
                 do { try await Task.detached { try audio.restart() }.value } catch {
                     log.error("Restart failed: \(error.localizedDescription, privacy: .public)")
-                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.localizedDescription)")
+                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.logText)")
                 }
             }
             stalledBefore = stalled
@@ -615,7 +620,7 @@ struct ScreenOption: Identifiable {
                 let processes = tapped(app)
                 do { try await Task.detached { try audio.restart(processes: processes) }.value } catch {
                     log.error("Restart failed: \(error.localizedDescription, privacy: .public)")
-                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.localizedDescription)")
+                    DebugLog.shared.write("recording", "Capture restart failed for \(id): \(error.logText)")
                 }
             }
         }
@@ -672,7 +677,7 @@ struct ScreenOption: Identifiable {
                 discardPreroll() // never drop a running capture without stopping it
                 preroll = early
             } catch {
-                DebugLog.shared.write("recording", "Early capture failed to start for \(app.id): \(error.localizedDescription)")
+                DebugLog.shared.write("recording", "Early capture failed to start for \(app.id): \(error.logText)")
             }
         }
     }
@@ -865,7 +870,7 @@ struct ScreenOption: Identifiable {
                 }
             } catch {
                 log.error("Couldn't clean your side of the echo: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("echo", "Couldn't clean your side of the echo for \(id): \(error.localizedDescription)")
+                DebugLog.shared.write("echo", "Couldn't clean your side of the echo for \(id): \(error.logText)")
             }
             Task(priority: .medium) {
                 done()
@@ -1071,7 +1076,7 @@ struct ScreenOption: Identifiable {
             undo?.setActionName(String(localized: "Trim"))
         } catch {
             log.error("Couldn't trim: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("recording", "Couldn't trim: \(error.localizedDescription)")
+            DebugLog.shared.write("recording", "Couldn't trim: \(error.logText)")
             show(.problem(String(localized: "Couldn't trim the call: \(error.localizedDescription)")), for: .seconds(6))
         }
     }
@@ -1128,7 +1133,7 @@ struct ScreenOption: Identifiable {
             if transcribing || UserDefaults.standard.bool(forKey: TranscriptionSettings.autoKey) { transcribe(recording) }
         } catch {
             log.error("Couldn't add a file: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("recording", "Couldn't add a file: \(error.localizedDescription)")
+            DebugLog.shared.write("recording", "Couldn't add a file: \(error.logText)")
             if let added {
                 store.remove(added) // only what was copied in
                 saving.remove(added.id)
@@ -1213,7 +1218,7 @@ enum Shortcut {
             }
             do { try run.run() } catch {
                 log.error("Shortcut after the call didn't start: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("shortcut", "Shortcut \(name) failed to start for \(folder.lastPathComponent): \(error.localizedDescription)")
+                DebugLog.shared.write("shortcut", "Shortcut \(name) failed to start for \(folder.lastPathComponent): \(error.logText)")
                 finished.resume()
             }
         }
@@ -1231,9 +1236,13 @@ enum Shortcut {
 }
 
 /// An error that is only its message.
-nonisolated struct Failure: LocalizedError {
+nonisolated struct Failure: LoggedError {
     let errorDescription: String?
+    let english: String
 
-    init(errorDescription: String?) { self.errorDescription = errorDescription }
-    init(_ message: LocalizedStringResource) { errorDescription = String(localized: message) }
+    /// `english`: for a message with another error's text in it, which is in Reprise's language.
+    init(_ message: LocalizedStringResource, english: String? = nil) {
+        errorDescription = String(localized: message)
+        self.english = english ?? message.english
+    }
 }
