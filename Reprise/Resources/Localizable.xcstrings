@@ -90,6 +90,16 @@
     "%@×" : {
       "shouldTranslate" : false
     },
+    "%lld min" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld мин"
+          }
+        }
+      }
+    },
     "0:12" : {
       "shouldTranslate" : false
     },
@@ -139,6 +149,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Добавить"
+          }
+        }
+      }
+    },
+    "After this long, Reprise asks once whether to save the call. From then on it adds the new sound to the library folder this often. When the call ends, one file takes the place of the parts." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Через это время Reprise один раз спросит, сохранить ли звонок, и дальше будет с этим интервалом добавлять новый звук в папку медиатеки. Когда звонок закончится, части заменит один файл."
           }
         }
       }
@@ -649,6 +669,16 @@
         }
       }
     },
+    "Couldn't save the call so far. The recording goes on, and Reprise tries again. %@" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить уже записанную часть звонка. Запись продолжается, Reprise попробует ещё раз. %@"
+          }
+        }
+      }
+    },
     "Couldn't save the library folder." : {
       "localizations" : {
         "ru" : {
@@ -795,6 +825,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Введите абсолютный путь к папке."
+          }
+        }
+      }
+    },
+    "Enter to save · Esc to save at the end" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter — сохранить · Esc — сохранить в конце"
           }
         }
       }
@@ -2197,6 +2237,46 @@
         }
       }
     },
+    "Save at the End" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранить в конце"
+          }
+        }
+      }
+    },
+    "Save During the Call" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранять во время звонка"
+          }
+        }
+      }
+    },
+    "Save during the call" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранять во время звонка"
+          }
+        }
+      }
+    },
+    "Save this call now?" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранить звонок сейчас?"
+          }
+        }
+      }
+    },
     "Saved" : {
       "localizations" : {
         "ru" : {
@@ -2613,6 +2693,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "В файле нет звука."
+          }
+        }
+      }
+    },
+    "The recording goes on. Reprise puts the sound so far in the library folder and adds what's new every %lld min." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запись продолжается. Reprise положит уже записанный звук в папку медиатеки и будет добавлять новый каждые %lld мин."
           }
         }
       }

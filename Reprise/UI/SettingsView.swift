@@ -37,6 +37,7 @@ private struct GeneralSettings: View {
     @AppStorage(CalendarEvents.key) private var calendarTitles = false
     @State private var calendars = CalendarEvents.isAllowed
     @AppStorage(CallNamePrompts.key) private var askNameAfterCall = true
+    @AppStorage(PartSaver.key) private var saveDuringCall = 0
     @AppStorage(Shortcut.key) private var shortcut = ""
     @AppStorage(RecordingStore.keepScreenKey) private var keepScreenDays = 0
     @State private var library = RecordingStore.root
@@ -113,6 +114,13 @@ private struct GeneralSettings: View {
                 }) {
                     Text("Name calls after calendar events")
                     Text("A call gets the title of the event going on when it starts.")
+                }
+                Picker(selection: $saveDuringCall) {
+                    Text("None").tag(0)
+                    ForEach(PartSaver.choices, id: \.self) { Text("\($0) min").tag($0) }
+                } label: {
+                    Text("Save during the call")
+                    Text("After this long, Reprise asks once whether to save the call. From then on it adds the new sound to the library folder this often. When the call ends, one file takes the place of the parts.")
                 }
                 Toggle("Record the screen by default", isOn: $model.recordScreenByDefault)
                 Toggle("Show the floating pill while recording", isOn: $showPill)

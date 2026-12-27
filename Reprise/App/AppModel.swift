@@ -96,6 +96,8 @@ struct ScreenOption: Identifiable {
         var movesPill = false
         /// The screen recording switched on or off mid-call, while it starts or stops.
         var addingScreen: Task<Void, Never>?
+        /// Saves the call while it goes on. None for an early capture.
+        var saver: PartSaver?
     }
 
     private init() {
@@ -338,7 +340,8 @@ struct ScreenOption: Identifiable {
                     recording.hasVideo = true
                 } catch { screenProblem = error.localizedDescription }
             }
-            session = Session(recording: recording, audio: audio, screen: screen, display: display)
+            session = Session(recording: recording, audio: audio, screen: screen, display: display,
+                              saver: saver(of: recording, audio, minutes: UserDefaults.standard.integer(forKey: PartSaver.key)))
             log.notice("Recording started: \(recording.id, privacy: .public), screen: \(screen != nil)")
             DebugLog.shared.write("recording", "Recording started: \(recording.id), screen: \(screen != nil)")
             if recording.hasVideo { store.save(recording) }
@@ -628,6 +631,16 @@ struct ScreenOption: Identifiable {
         return AudioRecorder(url: recording.partialAudioURL, processes: tapped(recording.app), sides: sides)
     }
 
+    /// Saves the call every so many minutes while it goes on; never, with 0.
+    private func saver(of recording: Recording, _ audio: AudioRecorder, minutes: Int) -> PartSaver {
+        PartSaver(recording, minutes: minutes, store: store, names: names,
+                  position: { audio.position ?? Date.now.timeIntervalSince(recording.startedAt) },
+                  rename: { [unowned self] in rename(recording, to: $0) },
+                  failed: { [unowned self] error in
+                      show(.problem(String(localized: "Couldn't save the call so far. The recording goes on, and Reprise tries again. \(error.localizedDescription)")), for: .seconds(8))
+                  })
+    }
+
     /// Settings' format of the sides: "m4a", or "wav" uncompressed.
     static let sideFormatKey = "sideFormat"
 
@@ -716,6 +729,7 @@ struct ScreenOption: Identifiable {
         guard let session else { return }
         DebugLog.shared.write("recording", "Recording stop requested: \(session.recording.id)")
         self.session = nil
+        session.saver?.stop()
         saving.insert(session.recording.id)
         // Ends after the stops before it too: the call that ended a moment ago may still be saving.
         stopping = Task { [previous = stopping] in
@@ -744,7 +758,10 @@ struct ScreenOption: Identifiable {
         recording.duration = ended.timeIntervalSince(recording.startedAt)
         recording.movieStart = recording.movieStart ?? Self.movieStart(in: session)
         recording = await store.finalize(recording)
-        let decision = shouldAskForName
+        await session.saver?.finished() // a part on its way to the library, which may be slow, held up nothing so far
+        if let now = store.current(recording.id) { (recording.title, recording.parts) = (now.title, now.parts) }
+        // Saved during the call, it's in the library by its name already.
+        let decision = recording.parts == nil && shouldAskForName
             ? await names.ask(title: recording.title, recordingID: recording.id, app: session.recording.app)
             : .save(nil)
         let oldID = recording.id
@@ -753,10 +770,10 @@ struct ScreenOption: Identifiable {
             saving.remove(oldID)
             discardSaved(recording)
             return
-        case .save(let title?) where !title.isEmpty:
+        case .save(let title?) where !title.isEmpty && recording.parts == nil:
             recording = store.moveFolder(of: recording, named: title)
             if selection == oldID, recording.id != oldID { selection = recording.id }
-        case .save: break
+        case .save, .atTheEnd: break
         }
         if recording.id != oldID { saving.remove(oldID) }
         guard let named = await moveToLibrary(recording) else { return hidePillOnceSaved() }
@@ -909,8 +926,9 @@ struct ScreenOption: Identifiable {
     #if DEBUG
     func debugShow(_ state: IslandState) { island = state }
     /// A recording that captures nothing, for the tests.
-    func debugRecord(_ recording: Recording) {
-        session = Session(recording: recording, audio: AudioRecorder(url: recording.partialAudioURL))
+    func debugRecord(_ recording: Recording, savingEvery minutes: Int = 0) {
+        let audio = AudioRecorder(url: recording.partialAudioURL)
+        session = Session(recording: recording, audio: audio, saver: saver(of: recording, audio, minutes: minutes))
         show(.recording)
     }
     #endif

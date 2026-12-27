@@ -437,10 +437,25 @@ private struct RecordingContent: View {
                 Button("Mark This Moment", systemImage: "flag", action: model.mark)
                 Button("Stop Recording", systemImage: "stop.fill") { Task { await model.stopRecording() } }
                 Button("Hide Until the Call Ends", systemImage: "eye.slash") { model.hidePill() }
+                if let saver = model.session?.saver { SaveDuringCallPicker(saver: saver) }
                 Divider()
             }
             ResetPositionButton()
         }
+    }
+}
+
+/// Only for this call: Settings keep theirs.
+private struct SaveDuringCallPicker: View {
+    @Bindable var saver: PartSaver
+
+    var body: some View {
+        Picker("Save During the Call", systemImage: "square.and.arrow.down", selection: $saver.minutes) {
+            Text("None").tag(0)
+            ForEach(PartSaver.choices, id: \.self) { Text("\($0) min").tag($0) }
+        }
+        .pickerStyle(.menu)
+        .disabled(saver.isDeclined) // "Save at the End" was chosen
     }
 }
 
