@@ -436,7 +436,7 @@ enum CalendarEvents {
             return Files() // made with the first call saved
         } catch {
             log.error("Could not read the library: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not read the library \(root.path): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not read the library \(root.path): \(error.logText)")
             return nil
         }
     }
@@ -494,7 +494,7 @@ enum CalendarEvents {
                 UserDefaults.standard.set(Array(indexed.subtracting(gone).union(new.map(\.id))), forKey: Self.indexedKey)
             } catch {
                 log.error("Spotlight didn't take the calls: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("library", "Spotlight didn't take the calls: \(error.localizedDescription)")
+                DebugLog.shared.write("library", "Spotlight didn't take the calls: \(error.logText)")
             }
         }
     }
@@ -518,7 +518,7 @@ enum CalendarEvents {
 
     /// Creates the folder for a recording that is about to start; in the library only for one added from a file.
     func create(app: MeetingApp?, at date: Date, inLibrary: Bool = false) throws -> Recording {
-        let name = "\(Self.stamp(date)) \((app?.name ?? "Recording").replacingOccurrences(of: "/", with: "-"))" // a "/" would nest folders
+        let name = "\(Self.stamp(date)) \((app?.folderName ?? "Recording").replacingOccurrences(of: "/", with: "-"))" // a "/" would nest folders
         let parent = inLibrary ? Self.root : Self.local.appending(path: Self.unsavedFolder, directoryHint: .isDirectory)
         if inLibrary { try Self.makeLibrary(at: parent) } else { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
         // Two recordings within one second get two folders: in one, each would write over the other's sound.
@@ -538,8 +538,15 @@ enum CalendarEvents {
                          participants: participants?.isEmpty == false ? participants : nil)
     }
 
-    private static func genericTitle(for app: MeetingApp?) -> String {
-        app.map { String(localized: "\($0.name) call") } ?? String(localized: "Recording")
+    static func genericTitle(for app: MeetingApp?, in locale: Locale? = nil) -> String {
+        var title: LocalizedStringResource = app.map { "\($0.name) call" } ?? "Recording"
+        if let locale { title.locale = locale }
+        return String(localized: title)
+    }
+
+    /// Also in another language: Reprise may have been in it when the call got its title.
+    static func isGeneric(_ title: String, for app: MeetingApp?) -> Bool {
+        title == genericTitle(for: app) || Bundle.main.localizations.contains { title == genericTitle(for: app, in: Locale(identifier: $0)) }
     }
 
     /// The folder's name once the call has a title of its own; none for the title it gets by itself.
@@ -548,7 +555,7 @@ enum CalendarEvents {
         let clean = String(String.UnicodeScalarView(title.unicodeScalars.map {
             forbidden.contains($0) ? "-" : $0
         })).trimmingCharacters(in: .whitespacesAndNewlines)
-        return title == genericTitle(for: app) || clean.isEmpty ? nil : "\(folder)(\(clean))"
+        return isGeneric(title, for: app) || clean.isEmpty ? nil : "\(folder)(\(clean))"
     }
 
     /// Saves the title chosen after a call and carries its files over to the named folder, beside the one it had.
@@ -581,7 +588,7 @@ enum CalendarEvents {
             }
         } catch {
             log.error("Could not move call folder \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not move call folder \(recording.id): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not move call folder \(recording.id): \(error.logText)")
             save(named)
             return named
         }
@@ -663,7 +670,7 @@ enum CalendarEvents {
         do {
             if !moving.contains(recording.id) { try Self.write(recording, into: recording.folder) }
         } catch {
-            DebugLog.shared.write("library", "Recording metadata save failed for \(recording.id): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Recording metadata save failed for \(recording.id): \(error.logText)")
             return
         }
         if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
@@ -816,7 +823,7 @@ enum CalendarEvents {
                 try await Self.remux(track.partial, to: track.final)
                 try? FileManager.default.removeItem(at: track.partial)
             } catch {
-                DebugLog.shared.write("library", "Could not finalize \(track.partial.lastPathComponent) for \(recording.id): \(error.localizedDescription)")
+                DebugLog.shared.write("library", "Could not finalize \(track.partial.lastPathComponent) for \(recording.id): \(error.logText)")
             }
         }
         var remuxed = false
@@ -825,7 +832,7 @@ enum CalendarEvents {
                 try await Self.remux(recording.partialAudioURL, to: recording.finalAudioURL)
                 remuxed = true
             } catch {
-                DebugLog.shared.write("library", "Could not finalize audio for \(recording.id): \(error.localizedDescription)")
+                DebugLog.shared.write("library", "Could not finalize audio for \(recording.id): \(error.logText)")
             }
         }
         if let cut = await trimSilence(from: recording, remuxed: remuxed) {
@@ -933,7 +940,7 @@ enum CalendarEvents {
             DebugLog.shared.write("recording", "Silence trimmed for \(recording.id): kept \(range.lowerBound)...\(range.upperBound)s (\(cut.duration)s of \(duration)s)")
             return cut
         } catch {
-            DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): \(error.localizedDescription)")
+            DebugLog.shared.write("recording", "Silence trim skipped for \(recording.id): \(error.logText)")
             return nil
         }
     }
@@ -1077,7 +1084,7 @@ enum CalendarEvents {
         } catch {
             if let kept = recordings.first(where: { $0.id == recording.id }) { try? Self.write(kept, into: source) } // changed meanwhile
             log.error("Could not move \(recording.id, privacy: .public) to the library, kept in \(source.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not move \(recording.id) to the library \(library.path), kept in \(source.path): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not move \(recording.id) to the library \(library.path), kept in \(source.path): \(error.logText)")
             throw error
         }
         var saved = recordings.first { $0.id == recording.id } ?? recording // renamed or starred meanwhile
@@ -1107,7 +1114,7 @@ enum CalendarEvents {
         // A title too long for a file name: under its default one, as after a call.
         if Darwin.access(recording.folder.deletingLastPathComponent().appending(path: folder).path, F_OK) != 0, errno == ENAMETOOLONG { folder = own }
         do { try keep(.init(folder: folder), of: id) } catch {
-            DebugLog.shared.write("parts", "Could not note that \(id) is saved: \(error.localizedDescription)")
+            DebugLog.shared.write("parts", "Could not note that \(id) is saved: \(error.logText)")
         }
         DebugLog.shared.write("parts", "Saved during the call: \(id) as \(folder)")
     }
@@ -1211,7 +1218,7 @@ enum CalendarEvents {
             do { name = try move(call, into: library, as: parts.folder) } catch let error as POSIXError where error.code == .ENAMETOOLONG { name = try move(call, into: library) }
             if let made = parts.library, made != library.path, hasSound(library.appending(path: name)) {
                 do { try removeParts(parts) } catch { // the call is saved, whatever becomes of them
-                    DebugLog.shared.write("parts", "Could not delete the parts of \(name) in \(made): \(error.localizedDescription)")
+                    DebugLog.shared.write("parts", "Could not delete the parts of \(name) in \(made): \(error.logText)")
                 }
             }
             return name
@@ -1245,7 +1252,7 @@ enum CalendarEvents {
             try files.moveItem(at: call, to: gone)
             try files.removeItem(at: gone)
         } catch { // the next launch tries again
-            DebugLog.shared.write("library", "Could not delete \(call.path) after it was copied to \(folder.path): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not delete \(call.path) after it was copied to \(folder.path): \(error.logText)")
         }
         return parts.folder
     }
@@ -1298,7 +1305,7 @@ enum CalendarEvents {
                     DebugLog.shared.write("library", "Moved discarded recording \(folder.lastPathComponent) out of the library as \(name)")
                 } catch {
                     log.error("Could not move discarded \(folder.path, privacy: .public) out of the library: \(error.localizedDescription, privacy: .public)")
-                    DebugLog.shared.write("library", "Could not move discarded recording \(folder.path) out of the library: \(error.localizedDescription)")
+                    DebugLog.shared.write("library", "Could not move discarded recording \(folder.path) out of the library: \(error.logText)")
                 }
             }
             if (try? files.contentsOfDirectory(atPath: old.path)) == [".DS_Store"] { try? files.removeItem(at: old.appending(path: ".DS_Store")) }
@@ -1326,7 +1333,7 @@ enum CalendarEvents {
             } catch {
                 if let index = recordings.firstIndex(where: { $0.id == call.id }) { recordings[index] = call }
                 log.error("Could not discard \(call.id, privacy: .public), kept where it was: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("library", "Could not discard \(call.id), kept where it was: \(error.localizedDescription)")
+                DebugLog.shared.write("library", "Could not discard \(call.id), kept where it was: \(error.logText)")
                 return
             }
         }
@@ -1349,7 +1356,7 @@ enum CalendarEvents {
             // Already gone.
         } catch {
             log.error("Could not delete \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not delete discarded recording \(recording.id): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not delete discarded recording \(recording.id): \(error.logText)")
             return
         }
         discarded.removeAll { $0.id == recording.id }
@@ -1388,7 +1395,7 @@ enum CalendarEvents {
         }
         do { try files.removeItem(at: gone) } catch { // the next launch tries again
             log.error("Could not delete \(folder.path, privacy: .public) after it was copied: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("library", "Could not delete \(folder.path) after it was copied to \(parent.path): \(error.localizedDescription)")
+            DebugLog.shared.write("library", "Could not delete \(folder.path) after it was copied to \(parent.path): \(error.logText)")
         }
         return moved
     }

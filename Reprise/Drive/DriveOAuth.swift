@@ -63,10 +63,10 @@ nonisolated enum DriveOAuth {
                     try save(refresh)
                 } catch {
                     await DriveCallback.reply(to: connection, status: "400 Bad Request",
-                                              message: "Couldn’t connect. See Reprise settings for details.")
+                                              message: String(localized: "Couldn’t connect. See Reprise settings for details."))
                     throw error
                 }
-                await DriveCallback.reply(to: connection, status: "200 OK", message: "Connected. You can close this tab.")
+                await DriveCallback.reply(to: connection, status: "200 OK", message: String(localized: "Connected. You can close this tab."))
                 return
             }
         }
@@ -223,7 +223,7 @@ final class DriveCallback {
             }
         }
         Task {
-            await Self.reply(to: connection, status: "400 Bad Request", message: "Invalid Google Drive callback.")
+            await Self.reply(to: connection, status: "400 Bad Request", message: String(localized: "Invalid Google Drive callback."))
             connections.removeValue(forKey: ObjectIdentifier(connection))
         }
     }

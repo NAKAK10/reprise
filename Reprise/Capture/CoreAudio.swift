@@ -70,12 +70,13 @@ nonisolated extension AudioObjectID {
     }
 }
 
-struct CoreAudioError: LocalizedError {
-    let action: String
+struct CoreAudioError: LoggedError {
+    let action: LocalizedStringResource
     let status: OSStatus
-    var errorDescription: String? { String(localized: "Couldn't \(action) (Core Audio error \(status)).") }
+    var errorDescription: String? { String(localized: "Couldn't \(String(localized: action)) (Core Audio error \(status)).") }
+    var english: String { "Couldn't \(action.english) (Core Audio error \(status))." }
 }
 
-nonisolated func check(_ action: String, _ status: OSStatus) throws {
+nonisolated func check(_ action: LocalizedStringResource, _ status: OSStatus) throws {
     guard status == noErr else { throw CoreAudioError(action: action, status: status) }
 }

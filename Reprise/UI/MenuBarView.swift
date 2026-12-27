@@ -261,7 +261,7 @@ private struct RecentRow: View {
 
     /// In words, as in the library's list: "Saved" is only a call that's in the library to stay.
     private var status: Text {
-        if isLive { return isSaving ? Text("Saving…") : Text("Recording").foregroundStyle(.red) }
+        if isLive { return isSaving ? Text("Saving…") : Text(.recordingNow).foregroundStyle(.red) }
         if recording.isUnsaved { return Text("Not in the library folder").foregroundStyle(.orange) }
         return recording.isDiscarded ? Text("Not Saved") : Text("Saved")
     }

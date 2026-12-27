@@ -45,7 +45,7 @@ import Security
             state = release.isNewer(than: Self.current) ? .available(release) : quietly ? state : .upToDate
         } catch {
             log.error("Update check failed: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("update", "Update check failed: \(error.localizedDescription)")
+            DebugLog.shared.write("update", "Update check failed: \(error.logText)")
             if !quietly { state = .failed(error.localizedDescription, nil) }
         }
     }
@@ -71,7 +71,7 @@ import Security
                 relaunch()
             } catch {
                 log.error("Update failed: \(error.localizedDescription, privacy: .public)")
-                DebugLog.shared.write("update", "Update failed: \(error.localizedDescription)")
+                DebugLog.shared.write("update", "Update failed: \(error.logText)")
                 state = .failed(error.localizedDescription, release)
             }
         }

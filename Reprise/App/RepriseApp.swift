@@ -21,10 +21,20 @@ struct RepriseApp: App {
         }
     }
 
+    /// "Version 26.5 (Build 25F71)", as `operatingSystemVersionString` has it in English.
+    static let systemVersion = {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let patch = version.patchVersion == 0 ? "" : ".\(version.patchVersion)"
+        var name = [UInt8](repeating: 0, count: 32), size = name.count
+        sysctlbyname("kern.osversion", &name, &size, nil, 0)
+        let build = String(decoding: name.prefix { $0 != 0 }, as: UTF8.self)
+        return "Version \(version.majorVersion).\(version.minorVersion)\(patch) (Build \(build))"
+    }()
+
     static func logEnvironment(_ event: String) {
         let defaults = UserDefaults.standard
         DebugLog.shared.write("app",
-            "\(event): Reprise \(Updater.current), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), "
+            "\(event): Reprise \(Updater.current), macOS \(systemVersion), "
             + "library=\(RecordingStore.root.path), askNameAfterCall=\(defaults.bool(forKey: CallNamePrompts.key)), "
             + "calendarTitles=\(defaults.bool(forKey: CalendarEvents.key)), driveUpload=\(defaults.bool(forKey: DriveSettings.uploadKey)), "
             + "driveFolderPath=\(defaults.string(forKey: DriveSettings.pathKey) ?? DriveSettings.defaultPath)")

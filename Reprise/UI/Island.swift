@@ -520,6 +520,11 @@ struct ElapsedTime: View {
     }
 }
 
+extension LocalizedStringResource {
+    /// Beside a call that's being recorded: many languages have another word for a recording.
+    static let recordingNow = LocalizedStringResource("Recording now", defaultValue: "Recording", comment: "The state of a call being recorded, like “Saving…”")
+}
+
 /// The logo's two dots, alive: the top one is you, the red one is everyone else.
 /// Each lights up when its side speaks, so a glance shows that both sides are recorded.
 ///

@@ -137,10 +137,10 @@ struct DriveUploadState: Codable {
     func disconnect() {
         connectionError = nil
         guard Keychain.write(nil, account: DriveSettings.tokenAccount, service: DriveSettings.keychainService) else {
-            let message = String(localized: "Couldn’t remove Google Drive access from Keychain.")
-            connectionError = message
-            log.error("Google Drive disconnect failed: \(message, privacy: .public)")
-            DebugLog.shared.write("drive", "Google Drive disconnect failed: \(message)")
+            let failure = Failure("Couldn’t remove Google Drive access from Keychain.")
+            connectionError = failure.localizedDescription
+            log.error("Google Drive disconnect failed: \(failure.english, privacy: .public)")
+            DebugLog.shared.write("drive", "Google Drive disconnect failed: \(failure.english)")
             return
         }
         refreshToken = nil

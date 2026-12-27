@@ -128,7 +128,7 @@ import AVFoundation
             guard !isStopped else { return }
             next = until + interval // with the next part, as one
             log.error("Couldn't save a part of the call: \(error.localizedDescription, privacy: .public)")
-            DebugLog.shared.write("parts", "Part of \(id) until \(Int(until))s not saved, tried again with the next: \(error.localizedDescription)")
+            DebugLog.shared.write("parts", "Part of \(id) until \(Int(until))s not saved, tried again with the next: \(error.logText)")
             if !hasFailed { failed(error) }
             hasFailed = true
         }
